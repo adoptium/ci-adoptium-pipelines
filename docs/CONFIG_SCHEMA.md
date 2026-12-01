@@ -145,6 +145,8 @@ Jenkins-specific configuration. Contains two groups: **job-creation settings** (
 | `deployments[].authorization.inheritParent` | boolean | ☑️ default `true` | When `false`, disables ACL inheritance from the parent folder and applies only the listed permissions. |
 | `deployments[].authorization.permissions` | array | ☑️ | List of `{ "permission": "Job/Build", "grantee": "group-or-user" }` entries. |
 | `deployments[].triggers` | array | ☑️ | List of automated trigger descriptors for this deployment. Each entry: `{ "type": "<trigger-stem>", "cronSchedule": "<cron>" }`. See `docs/TRIGGER_ARCHITECTURE.md` for supported types. |
+| `deployments[].triggers[].type` | string | ✅ | Trigger type stem; must match a `type` in `trigger_config.json`. |
+| `deployments[].triggers[].cronSchedule` | string | ✅ | Jenkins cron expression for the generated `Trigger_<type>` job (e.g. `"H 20 * * *"`). There is no default — the seed fails if it is missing. Plain-string entries are not accepted. |
 
 ---
 

@@ -302,7 +302,9 @@ Declare deployments in `jenkins_job_config.json`:
           "artifactNumToKeep": 10
         }
       },
-      "triggers": ["detect-ga-tag"]
+      "triggers": [
+        { "type": "detect-ga-tag", "cronSchedule": "H * 15-31 * *" }
+      ]
     },
     {
       "name": "beta",
@@ -324,7 +326,10 @@ Declare deployments in `jenkins_job_config.json`:
           "artifactNumToKeep": 5
         }
       },
-      "triggers": ["detect-build-tag-for-github-release", "weekly-head"]
+      "triggers": [
+        { "type": "detect-build-tag-for-github-release", "cronSchedule": "H 20 * * *" },
+        { "type": "weekly-head", "cronSchedule": "H 7 * * 6" }
+      ]
     }
   ]
 }

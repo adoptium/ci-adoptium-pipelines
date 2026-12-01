@@ -174,6 +174,26 @@ if (deploymentFilterName) {
 println "  pipelineBaseFolder : ${pipelineBaseFolder ?: '(root)'}${pipelineBaseFolderOverride ? ' (overridden via PIPELINE_BASE_FOLDER parameter)' : ''}"
 println "  deployments        : ${deployments.collect { it.name }.join(', ') ?: '(none)'}${deploymentFilterName ? ' (filtered to deployment: ' + deploymentFilterName + ')' : ''}"
 
+// Every entry in deployments[].triggers must be { "type": "<trigger-stem>", "cronSchedule": "<cron>" }.
+// cronSchedule is mandatory — the schedule is configured in one place (jenkins_job_config.json) only.
+List triggerEntryErrors = []
+deployments.each { Map dep ->
+    ((dep.triggers ?: []) as List).eachWithIndex { entry, int i ->
+        if (!(entry instanceof Map) || !(entry.type as String)?.trim()) {
+            triggerEntryErrors << "  Deployment '${dep.name}' triggers[${i}] must be an object with a 'type' and a 'cronSchedule' (got: ${entry})"
+        } else if (!(entry.cronSchedule as String)?.trim()) {
+            triggerEntryErrors << "  Deployment '${dep.name}' trigger '${entry.type}' is missing the required 'cronSchedule'"
+        }
+    }
+}
+if (triggerEntryErrors) {
+    throw new IllegalStateException(
+        "jenkins_job_config.json validation failed with ${triggerEntryErrors.size()} error(s):\n" +
+        triggerEntryErrors.join('\n') + '\n' +
+        'Fix jenkins_job_config.json before re-running the seed.'
+    )
+}
+
 // jenkins_credential_config.json is optional — absent when no credentials (e.g. for private repos or authenticated GitHub API access) are needed.
 def credentialConfig = [:]
 try {
@@ -610,15 +630,9 @@ println '✓ Launch orchestrator jobs created successfully\n'
 // ============================================================================
 
 if (deployments && triggerConfig.triggers) {
-    // Build lookup maps from trigger_config.json:
-    //   triggerType → versions list
-    //   triggerType → optional defaultCronSchedule (vendor-defined fallback)
-    def triggerVersionsMap    = [:]
-    def triggerDefaultCronMap = [:]
-    triggerConfig.triggers.each { Map t ->
-        triggerVersionsMap[t.type]    = t.versions ?: []
-        triggerDefaultCronMap[t.type] = t.defaultCronSchedule
-    }
+    // Build a lookup map: triggerType → versions list from trigger_config.json
+    def triggerVersionsMap = [:]
+    triggerConfig.triggers.each { Map t -> triggerVersionsMap[t.type] = t.versions ?: [] }
 
     println 'Creating trigger jobs:'
     deployments.each { Map dep ->
@@ -632,10 +646,10 @@ if (deployments && triggerConfig.triggers) {
         def triggerFolder          = inDeploymentFolder(dep, 'Triggers')
         def launchJobBasePath      = inDeploymentFolder(dep, 'Build_openjdk_launchers')
 
-        depTriggers.each { triggerEntry ->
-            // Each entry may be a plain String or a Map { type, cronSchedule }
-            String triggerType     = (triggerEntry instanceof Map) ? triggerEntry.type    : triggerEntry as String
-            String overrideCron    = (triggerEntry instanceof Map) ? triggerEntry.cronSchedule : null
+        depTriggers.each { Map triggerEntry ->
+            // Each entry is { type, cronSchedule } — validated near the top of this script.
+            String triggerType     = triggerEntry.type as String
+            String cronSchedule    = triggerEntry.cronSchedule as String
 
             List versions = (triggerVersionsMap[triggerType] ?: []).findAll { it.enabled }
             if (!versions) {
@@ -644,11 +658,6 @@ if (deployments && triggerConfig.triggers) {
             }
 
             println "  [${dep.name}] → ${triggerType} (${versions.size()} version(s))"
-
-            // Cron schedule precedence: explicit cronSchedule on the deployment's trigger entry
-            // (jenkins_job_config), then defaultCronSchedule on the type (trigger_config),
-            // then a generic daily default.
-            String cronSchedule    = overrideCron ?: triggerDefaultCronMap[triggerType] ?: 'H 3 * * *'
 
             def jobName = "${triggerFolder}/Trigger_${triggerType.replaceAll(/[^a-zA-Z0-9_-]/, '_')}"
 
