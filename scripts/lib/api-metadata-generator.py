@@ -39,16 +39,21 @@ import sys
 
 class VersionInfo(object):
     """
-    Python implementation of common.VersionInfo from Adoptium Jenkins pipelines.
+    Python implementation of common.VersionInfo from Adoptium Jenkins pipelines
+    (https://github.com/adoptium/jenkins-helper/blob/master/src/common/VersionInfo.groovy).
     Parses Java version strings (both pre-223 / Java 8 and JEP-223 / Java 9+)
     and calculates semantic versioning and MSI product versions.
     """
+
+    MSI_MAX_REVISION = 65535
 
     def __init__(self):
         self.major = None
         self.minor = None
         self.security = None
         self.patch = None
+        # version number fields 5, 6 and 7, e.g. [2] for jdk-27.0.1.0.2+1
+        self.additional_version_numbers = None
         self.build = None
         self.opt = None
         self.version = None
@@ -121,7 +126,12 @@ class VersionInfo(object):
         return self._match_alt_pre223(version_string)
 
     def _match223(self, version_string):
-        vnum_regex = r"(?P<major>[0-9]+)(\.(?P<minor>[0-9]+))?(\.(?P<security>[0-9]+))?(\.(?P<patch>[0-9]+))?"
+        # Technically the standard supports an arbitrary number of numbers, we support 7
+        # (major, minor, security, patch and up to 3 additional version numbers)
+        vnum_regex = (
+            r"(?P<major>[0-9]+)(\.(?P<minor>[0-9]+))?(\.(?P<security>[0-9]+))?(\.(?P<patch>[0-9]+))?"
+            r"(\.(?P<additional1>[0-9]+))?(\.(?P<additional2>[0-9]+))?(\.(?P<additional3>[0-9]+))?"
+        )
         pre_regex = r"(?P<pre>[a-zA-Z0-9]+)"
         build_regex = r"(?P<build>[0-9]+)"
         opt_regex = r"(?P<opt>[-a-zA-Z0-9\.]+)"
@@ -142,6 +152,12 @@ class VersionInfo(object):
 
                 if groups.get("patch") is not None:
                     self.patch = int(groups["patch"])
+
+                for group_name in ("additional1", "additional2", "additional3"):
+                    if groups.get(group_name) is not None:
+                        if self.additional_version_numbers is None:
+                            self.additional_version_numbers = []
+                        self.additional_version_numbers.append(int(groups[group_name]))
 
                 if groups.get("pre") is not None:
                     self.pre = groups["pre"]
@@ -168,10 +184,19 @@ class VersionInfo(object):
             semver += "-" + self.pre
 
         semver += "+"
+        # semver only supports major.minor.security, so to support openjdk patch branches and the
+        # additional version numbers we encode them into the semver build number.
+        # Each field is given 2 digits (greater than expected number of builds / values per field),
+        # with the earlier version number fields being the more significant, to ensure semver ordering:
+        # build x 1, additional3 x 100, additional2 x 10,000, additional1 x 1,000,000, patch x 100,000,000
         sem_build = self.build if self.build is not None else 0
 
         if self.patch is not None and self.patch > 0:
-            sem_build += self.patch * 100
+            sem_build += self.patch * 100000000
+
+        additional_multipliers = [1000000, 10000, 100]
+        for index, additional in enumerate(self.additional_version_numbers or []):
+            sem_build += additional * additional_multipliers[index]
 
         semver += str(sem_build)
 
@@ -192,8 +217,25 @@ class VersionInfo(object):
         product_version = "{0}.{1}.{2}".format(self.major, minor, security)
 
         msi_revision = self.build if self.build is not None else 0
+
+        # The MSI revision field has a maximum of 65535, so the openjdk patch branch version number and
+        # the additional version numbers are encoded into the revision with a single digit each.
+        # The earlier version number fields are the more significant, to ensure Win MSI version order:
+        # build x 1, additional2 x 100, additional1 x 1,000, patch x 10,000
+        # The 3rd additional version number (7th number) can not be represented and is not included.
         if self.patch is not None and self.patch > 0:
-            msi_revision += self.patch * 100
+            msi_revision += self.patch * 10000
+
+        additional = self.additional_version_numbers or []
+        if len(additional) > 0:
+            msi_revision += additional[0] * 1000
+        if len(additional) > 1:
+            msi_revision += additional[1] * 100
+
+        # Anything above the maximum is not a valid MSI revision, so cap it
+        if msi_revision > self.MSI_MAX_REVISION:
+            print("[WARNING] MSI revision {0} exceeds {1}, setting it to {1}".format(msi_revision, self.MSI_MAX_REVISION))
+            msi_revision = self.MSI_MAX_REVISION
 
         product_version += ".{0}".format(msi_revision)
         return product_version
@@ -204,6 +246,7 @@ class VersionInfo(object):
             "minor": self.minor,
             "security": self.security,
             "patch": self.patch,
+            "additional_version_numbers": self.additional_version_numbers,
             "build": self.build,
             "opt": self.opt,
             "version": self.version,

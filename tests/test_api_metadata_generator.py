@@ -64,6 +64,42 @@ class TestVersionInfo(unittest.TestCase):
         self.assertEqual(v.security, 272)
         self.assertEqual(v.build, 10)
 
+    def test_version_parsing_additional_version_numbers(self):
+        v = VersionInfo()
+        v.parse("jdk-27.0.1.0.2+1", "")
+        self.assertEqual(v.major, 27)
+        self.assertEqual(v.security, 1)
+        self.assertEqual(v.patch, 0)
+        self.assertEqual(v.additional_version_numbers, [2])
+        self.assertEqual(v.build, 1)
+        self.assertEqual(v.semver, "27.0.1+2000001")
+        self.assertEqual(v.msi_product_version, "27.0.1.2001")
+        self.assertEqual(v.as_dict()["additional_version_numbers"], [2])
+
+    def test_version_parsing_all_additional_version_numbers(self):
+        v = VersionInfo()
+        v.parse("jdk-27.0.1.1.2.3.4+5", "")
+        self.assertEqual(v.patch, 1)
+        self.assertEqual(v.additional_version_numbers, [2, 3, 4])
+        self.assertEqual(v.build, 5)
+        # build 5 + add3 4x100 + add2 3x10,000 + add1 2x1,000,000 + patch 1x100,000,000
+        self.assertEqual(v.semver, "27.0.1+102030405")
+        # build 5 + add2 3x100 + add1 2x1,000 + patch 1x10,000
+        self.assertEqual(v.msi_product_version, "27.0.1.12305")
+
+    def test_version_parsing_patch_only(self):
+        v = VersionInfo()
+        v.parse("jdk-11.0.9.1+1", "")
+        self.assertEqual(v.patch, 1)
+        self.assertIsNone(v.additional_version_numbers)
+        self.assertEqual(v.semver, "11.0.9+100000001")
+        self.assertEqual(v.msi_product_version, "11.0.9.10001")
+
+    def test_msi_revision_capped(self):
+        v = VersionInfo()
+        v.parse("jdk-27.0.1.9.9.9+99", "")
+        self.assertEqual(v.msi_product_version, "27.0.1.65535")
+
     def test_binary_type_detection(self):
         self.assertEqual(detect_binary_type("OpenJDK21U-jdk_x64_alpine-linux_hotspot_21.0.13_8-ea.tar.gz"), "jdk")
         self.assertEqual(detect_binary_type("OpenJDK21U-jre_x64_linux_hotspot_21.0.13_8.tar.gz"), "jre")
