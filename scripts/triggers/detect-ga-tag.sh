@@ -126,8 +126,8 @@ main() {
 	local latest_ga_tag
 	latest_ga_tag=$(git ls-remote --sort=-v:refname --tags "${monitor_repo}" |
 		grep -v '\^{}' |
-		grep -E "${ga_tag_pattern}" |
 		tr -s '\t ' ' ' | cut -d' ' -f2 | sed 's|refs/tags/||' |
+		grep -E "${ga_tag_pattern}" |
 		sort -V -r | head -1 | tr -d '\n') || true
 
 	if [ -z "${latest_ga_tag}" ]; then

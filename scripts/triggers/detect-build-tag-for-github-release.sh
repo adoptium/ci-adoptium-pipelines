@@ -104,10 +104,10 @@ main() {
 	local latest_tag
 	latest_tag=$(git ls-remote --sort=-v:refname --tags "${monitor_repo}" |
 		grep -v '\^{}' |
+		tr -s '\t ' ' ' | cut -d' ' -f2 | sed 's|refs/tags/||' |
 		grep -v '+0$' |
 		grep -v '\-ga$' |
 		grep -E "${build_tag_pattern}" |
-		tr -s '\t ' ' ' | cut -d' ' -f2 | sed 's|refs/tags/||' |
 		sort -V -r | head -1 | tr -d '\n') || true
 
 	if [ -z "${latest_tag}" ]; then
