@@ -610,9 +610,15 @@ println '✓ Launch orchestrator jobs created successfully\n'
 // ============================================================================
 
 if (deployments && triggerConfig.triggers) {
-    // Build a lookup map: triggerType → versions list from trigger_config.json
-    def triggerVersionsMap = [:]
-    triggerConfig.triggers.each { Map t -> triggerVersionsMap[t.type] = t.versions ?: [] }
+    // Build lookup maps from trigger_config.json:
+    //   triggerType → versions list
+    //   triggerType → optional defaultCronSchedule (vendor-defined fallback)
+    def triggerVersionsMap    = [:]
+    def triggerDefaultCronMap = [:]
+    triggerConfig.triggers.each { Map t ->
+        triggerVersionsMap[t.type]    = t.versions ?: []
+        triggerDefaultCronMap[t.type] = t.defaultCronSchedule
+    }
 
     println 'Creating trigger jobs:'
     deployments.each { Map dep ->
@@ -639,10 +645,10 @@ if (deployments && triggerConfig.triggers) {
 
             println "  [${dep.name}] → ${triggerType} (${versions.size()} version(s))"
 
-            // Cron schedule: prefer explicit override from jenkins_job_config, then fall back to
-            // built-in defaults (weekly on Sunday for weekly-head, daily otherwise).
-            String defaultCron     = (triggerType == 'weekly-head') ? 'H 4 * * 0' : 'H 3 * * *'
-            String cronSchedule    = overrideCron ?: defaultCron
+            // Cron schedule precedence: explicit cronSchedule on the deployment's trigger entry
+            // (jenkins_job_config), then defaultCronSchedule on the type (trigger_config),
+            // then a generic daily default.
+            String cronSchedule    = overrideCron ?: triggerDefaultCronMap[triggerType] ?: 'H 3 * * *'
 
             def jobName = "${triggerFolder}/Trigger_${triggerType.replaceAll(/[^a-zA-Z0-9_-]/, '_')}"
 

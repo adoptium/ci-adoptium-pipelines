@@ -62,6 +62,7 @@ All trigger scripts (whether core or vendor-defined) are governed by the same un
   "triggers": [
     {
       "type": "<trigger-type-stem>",
+      "defaultCronSchedule": "H 3 * * *",
       "versions": [
         {
           "version":             "jdk21",
@@ -90,7 +91,13 @@ All trigger scripts (whether core or vendor-defined) are governed by the same un
 }
 ```
 
-### Field reference
+### Type-level fields
+
+| Field | Required | Default when absent | Description |
+|---|---|---|---|
+| `defaultCronSchedule` | no | `H 3 * * *` | Jenkins cron used for this type's trigger job when a deployment's `triggers` entry in `jenkins_job_config.json` has no `cronSchedule`. Precedence: deployment `cronSchedule` → type `defaultCronSchedule` → `H 3 * * *` |
+
+### Field reference (per version)
 
 | Field | Used in | Required | Default when absent | Description |
 |---|---|---|---|---|
