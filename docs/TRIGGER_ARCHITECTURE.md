@@ -73,13 +73,15 @@ All trigger scripts (whether core or vendor-defined) are governed by the same un
           "targetReleaseTagMap": "s/$/-beta/",
           "suppressTestingConditions": [
             {
-              "param": "RELEASE_TYPE",
-              "value": "WEEKLY",
-              "window": {
-                "event":      "OPENJDK_RELEASE_DAY",
-                "daysBefore": 0,
-                "daysAfter":  7
-              }
+              "match": {
+                "params": { "RELEASE_TYPE": "WEEKLY" },
+                "window": {
+                  "event":      "OPENJDK_RELEASE_DAY",
+                  "daysBefore": 0,
+                  "daysAfter":  7
+                }
+              },
+              "suppress": "TESTS"
             }
           ],
           "enabled": true
@@ -104,7 +106,7 @@ All trigger scripts (whether core or vendor-defined) are governed by the same un
 | `publishNameMap` | `detect-build-tag-*` | yes | — | `sed` expression: detected tag → publish name |
 | `targetReleaseTagMap` | `detect-build-tag-*` | yes | — | `sed` expression: publish name → release tag checked on `targetRepo` |
 | `targetRepo` | `detect-build-tag-*` | yes | — | GitHub/GHE releases repository to check for published assets |
-| `suppressTestingConditions` | all | no | `[]` (never suppress) | Conditions under which `RUN_TESTS` is forced false |
+| `suppressTestingConditions` | all | no | `[]` (never suppress) | List of `{ match, suppress }` entries; matching entries force `RUN_TESTS` (`TESTS`) or `ENABLE_TCK` (`TCK`) to false |
 | `enabled` | all | yes | — | Set `false` to disable this version without removing it |
 
 ### `buildTagPattern` defaults
@@ -119,19 +121,68 @@ version-number-branching logic from the script and makes the pattern auditable.
 
 ### `suppressTestingConditions`
 
-An array of conditions that must **all** match for `RUN_TESTS` to be forced
-`false` on the triggered launch job. Each condition:
+A list of independent entries. Each entry has a **match** (when it applies) and
+an **action** (`suppress`). No assumption is made about which parameters a
+trigger has — matching only uses what the entry specifies.
 
 ```json
 {
-  "param": "RELEASE_TYPE",   // parameter from effectiveParams (deployment defaults + RELEASE_TYPE)
-  "value": "WEEKLY",         // required value; supports "regex:" prefix
-  "window": {                // optional — condition only applies within this date window
-    "event":      "OPENJDK_RELEASE_DAY",
-    "daysBefore": 0,
-    "daysAfter":  7
-  }
+  "match": {                              // optional — omitted or {} matches unconditionally
+    "params": {                           // optional — all listed params must match (AND)
+      "RELEASE_TYPE": "WEEKLY",           //   case-insensitive equality, or "regex:<re>" (unanchored)
+      "PLATFORMS":    "regex:^x64"
+    },
+    "window": {                           // optional — today (UTC) must fall inside this window
+      "event":      "OPENJDK_RELEASE_DAY",
+      "daysBefore": 0,
+      "daysAfter":  7
+    }
+  },
+  "suppress": "TESTS"                     // required — "TESTS" or "TCK"
 }
+```
+
+**Evaluation**
+
+1. Each entry is evaluated on its own. `params` entries and `window` (when
+   present) are ANDed together; an empty/absent `match` is a direct match.
+2. Every entry that matches contributes its `suppress` action.
+3. The contributed actions are combined with OR, where `TESTS` trumps `TCK`.
+
+| Resulting action | Effect on the launch job |
+|---|---|
+| `TESTS` | `RUN_TESTS=false` — skips both `140-aqa-tests` and `150-tck-tests` |
+| `TCK` | `ENABLE_TCK=false` — only `150-tck-tests` is skipped; `140-aqa-tests` still runs |
+| none | defaults are kept (`ENABLE_TCK` is not sent) |
+
+To express OR between match alternatives, add another entry with the same
+`suppress` action (or use a `regex:` value).
+
+**Fail-safe rules** — each of these causes the offending entry or match to be
+ignored (testing is **not** suppressed by it), with a warning in the build log:
+
+- entry is not an object, has keys other than `match`/`suppress`, or `suppress`
+  is missing or not `TESTS`/`TCK`
+- `match` has keys other than `params`/`window`
+- a `params` name is not present in the effective params (never matches)
+- `window.event` is not a known event (never matches)
+
+The effective params are the deployment defaults plus the trigger's
+`RELEASE_TYPE`.
+
+Example — never run TCK, and skip all tests for weekly builds around release day:
+
+```json
+"suppressTestingConditions": [
+  { "suppress": "TCK" },
+  {
+    "match": {
+      "params": { "RELEASE_TYPE": "WEEKLY" },
+      "window": { "event": "OPENJDK_RELEASE_DAY", "daysBefore": 0, "daysAfter": 7 }
+    },
+    "suppress": "TESTS"
+  }
+]
 ```
 
 Built-in `event` names:
@@ -139,10 +190,6 @@ Built-in `event` names:
 | Name | Resolves to |
 |---|---|
 | `OPENJDK_RELEASE_DAY` | 3rd Tuesday of the current UTC month |
-
-If `window` is omitted, the condition applies unconditionally whenever the
-`param`/`value` match. If `window.event` is unrecognised, the condition is
-ignored and testing is **not** suppressed (fail safe).
 
 ---
 

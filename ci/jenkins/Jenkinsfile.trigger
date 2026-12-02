@@ -107,66 +107,122 @@ List resolveEventWindow(String eventName, int daysBefore, int daysAfter) {
     return [windowStart.getTimeInMillis(), windowEnd.getTimeInMillis()]
 }
 
+/** Return the keys of 'map' that are not in 'allowed' (sandbox-safe, no closures). */
+List _unknownKeys(Map map, List allowed) {
+    List unknown = []
+    for (Object key in map.keySet()) {
+        if (!(key in allowed)) { unknown << key }
+    }
+    return unknown
+}
+
 /**
- * Evaluate whether testing should be suppressed for the given version config
- * and effective build parameters.
+ * Evaluate a single suppression "match" block against the effective params.
  *
- * Reads suppressTestingConditions from versionConfig — an array of conditions
- * that must ALL match for testing to be suppressed.  Each condition:
  *   {
- *     "param": "RELEASE_TYPE",    // parameter name to check in effectiveParams
- *     "value": "WEEKLY",          // required value (supports "regex:" prefix)
- *     "window": {                 // optional — condition only applies within this date window
- *       "event":      "OPENJDK_RELEASE_DAY",
- *       "daysBefore": 0,
- *       "daysAfter":  7
- *     }
+ *     "params": { "RELEASE_TYPE": "WEEKLY", "PLATFORMS": "regex:^x64" },  // optional, ANDed
+ *     "window": { "event": "OPENJDK_RELEASE_DAY", "daysBefore": 0, "daysAfter": 7 }  // optional
  *   }
  *
- * If suppressTestingConditions is absent or empty: testing is NOT suppressed.
- * Returns true if testing should be suppressed, false otherwise.
+ * All specified parts must match (params AND window).  An empty or absent
+ * block matches unconditionally.  A param that is not present in
+ * effectiveParams never matches.  Param values are compared case-insensitively,
+ * or as an unanchored regex when prefixed with "regex:".  An unknown window
+ * event never matches (fail safe).
  */
-boolean shouldSuppressTesting(Map versionConfig, Map effectiveParams) {
-    List conditions = versionConfig.suppressTestingConditions ?: []
-    if (!conditions) { return false }
-
-    long nowMs = Calendar.getInstance(TimeZone.getTimeZone('UTC')).getTimeInMillis()
-
-    boolean allMatch = conditions.every { Map cond ->
-        // Check param value match
-        String actual   = effectiveParams[cond.param]?.toString() ?: ''
-        String expected = cond.value?.toString() ?: ''
+boolean suppressionMatches(Map match, Map effectiveParams, long nowMs) {
+    Map params = (match.params ?: [:]) as Map
+    for (Object name in params.keySet()) {
+        String actual = effectiveParams[name]?.toString()
+        if (actual == null) { return false }
+        String expected = params[name]?.toString() ?: ''
         boolean paramMatch
         if (expected.startsWith('regex:')) {
-            paramMatch = actual =~ expected.substring('regex:'.length())
+            paramMatch = (actual =~ expected.substring('regex:'.length())).find()
         } else {
             paramMatch = actual.equalsIgnoreCase(expected)
         }
         if (!paramMatch) { return false }
+    }
 
-        // If a window is specified, check whether today falls within it
-        Map window = cond.window
-        if (window) {
-            String eventName  = window.event    ?: ''
-            int daysBefore    = (window.daysBefore ?: 0) as int
-            int daysAfter     = (window.daysAfter  ?: 0) as int
-            List windowRange  = resolveEventWindow(eventName, daysBefore, daysAfter)
-            if (!windowRange) { return false }   // unknown event — don't suppress
-            long windowStart = windowRange[0] as long
-            long windowEnd   = windowRange[1] as long
-            boolean inWindow = nowMs >= windowStart && nowMs < windowEnd
-            Calendar nowCal = Calendar.getInstance(TimeZone.getTimeZone('UTC'))
-            echo "Window check: now=${nowCal.format('yyyy-MM-dd')} | inWindow=${inWindow}"
-            return inWindow
+    Map window = match.window as Map
+    if (window) {
+        List windowRange = resolveEventWindow(
+            window.event as String ?: '',
+            (window.daysBefore ?: 0) as int,
+            (window.daysAfter  ?: 0) as int)
+        if (!windowRange) { return false }
+        boolean inWindow = nowMs >= (windowRange[0] as long) && nowMs < (windowRange[1] as long)
+        Calendar nowCal = Calendar.getInstance(TimeZone.getTimeZone('UTC'))
+        nowCal.setTimeInMillis(nowMs)
+        echo "Window check: now=${nowCal.format('yyyy-MM-dd')} | inWindow=${inWindow}"
+        return inWindow
+    }
+
+    return true
+}
+
+/**
+ * Evaluate suppressTestingConditions from versionConfig and return the single
+ * resulting suppression action: 'TESTS', 'TCK' or '' (none).
+ *
+ * suppressTestingConditions is a list of entries, each of the form:
+ *   {
+ *     "match":    { "params": {...}, "window": {...} },   // optional — see suppressionMatches()
+ *     "suppress": "TESTS" | "TCK"                         // required action
+ *   }
+ *
+ * Every entry is evaluated independently.  Each entry whose "match" matches
+ * contributes its "suppress" action.  The contributed actions are then combined
+ * with OR, where TESTS trumps TCK:
+ *   TESTS — RUN_TESTS=false  (skips both 140-aqa-tests and 150-tck-tests)
+ *   TCK   — ENABLE_TCK=false (skips only 150-tck-tests)
+ *
+ * Malformed entries (unknown keys, missing/unknown "suppress") are ignored with
+ * a warning and suppress nothing.
+ */
+String evaluateSuppression(Map versionConfig, Map effectiveParams) {
+    List entries = versionConfig.suppressTestingConditions ?: []
+    long nowMs = Calendar.getInstance(TimeZone.getTimeZone('UTC')).getTimeInMillis()
+    boolean suppressTests = false
+    boolean suppressTck   = false
+
+    for (int i = 0; i < entries.size(); i++) {
+        Object raw = entries[i]
+        if (!(raw instanceof Map)) {
+            echo "⚠️  suppressTestingConditions[${i}] is not an object — ignoring"
+            continue
+        }
+        Map entry = raw as Map
+        List badKeys = _unknownKeys(entry, ['match', 'suppress'])
+        if (badKeys) {
+            echo "⚠️  suppressTestingConditions[${i}] has unknown keys ${badKeys} (allowed: match, suppress) — ignoring"
+            continue
+        }
+        String action = entry.suppress?.toString()?.toUpperCase()
+        if (!(action in ['TESTS', 'TCK'])) {
+            echo "⚠️  suppressTestingConditions[${i}] has missing/unknown 'suppress' '${entry.suppress}' (allowed: TESTS, TCK) — ignoring"
+            continue
+        }
+        Object rawMatch = entry.match ?: [:]
+        if (!(rawMatch instanceof Map)) {
+            echo "⚠️  suppressTestingConditions[${i}].match is not an object — ignoring"
+            continue
+        }
+        Map match = rawMatch as Map
+        List badMatchKeys = _unknownKeys(match, ['params', 'window'])
+        if (badMatchKeys) {
+            echo "⚠️  suppressTestingConditions[${i}].match has unknown keys ${badMatchKeys} (allowed: params, window) — ignoring"
+            continue
         }
 
-        return true   // param matched, no window constraint
+        if (suppressionMatches(match, effectiveParams, nowMs)) {
+            echo "⚠️  suppressTestingConditions[${i}] matched — action: suppress ${action}"
+            if (action == 'TESTS') { suppressTests = true } else { suppressTck = true }
+        }
     }
 
-    if (allMatch) {
-        echo "⚠️  suppressTestingConditions matched — disabling testing for this build"
-    }
-    return allMatch
+    return suppressTests ? 'TESTS' : (suppressTck ? 'TCK' : '')
 }
 
 // ---------------------------------------------------------------------------
@@ -251,7 +307,9 @@ String checkExistingBuildForScmRef(String launchJobPath, String scmRef) {
  *   PLATFORMS              — always "all" from a trigger
  *   SCM_REF                — when provided by the trigger script
  *   OVERRIDE_PUBLISH_NAME  — when provided by the trigger script
- *   RUN_TESTS              — honours suppressTestingConditions evaluation
+ *   RUN_TESTS              — false when suppressTestingConditions resolves to "TESTS"
+ *   ENABLE_TCK             — only sent (as false) when suppressTestingConditions
+ *                            resolves to "TCK"; otherwise the default is kept
  *
  * @param launchJobBase      Jenkins path to the Build_openjdk_launchers folder
  * @param jdkVersion         Version string, e.g. "jdk21"
@@ -270,10 +328,12 @@ void triggerLaunchJob(String launchJobBase, String jdkVersion, Map deploymentDef
     // Evaluate suppressTestingConditions against the effective params for this run.
     Map effectiveParams = [:] + deploymentDefaults
     effectiveParams['RELEASE_TYPE'] = releaseType
+    String suppression = evaluateSuppression(versionConfig, effectiveParams)
     boolean enableTesting = deploymentDefaults.getOrDefault('RUN_TESTS', true) as boolean
-    if (shouldSuppressTesting(versionConfig, effectiveParams)) {
+    if (suppression == 'TESTS') {
         enableTesting = false
     }
+    boolean suppressTck = (suppression == 'TCK')
 
     // Build a deterministic, human-readable GROUP_UID that encodes the trigger
     // source so any downstream build job can be traced back to its origin.
@@ -288,6 +348,9 @@ void triggerLaunchJob(String launchJobBase, String jdkVersion, Map deploymentDef
         string(name: 'PLATFORMS',    value: 'all'),
         booleanParam(name: 'RUN_TESTS', value: enableTesting),
     ]
+    if (suppressTck) {
+        jobParams << booleanParam(name: 'ENABLE_TCK', value: false)
+    }
     if (triggerResult.scmRef) {
         jobParams << string(name: 'SCM_REF', value: triggerResult.scmRef as String)
     }
@@ -295,7 +358,7 @@ void triggerLaunchJob(String launchJobBase, String jdkVersion, Map deploymentDef
         jobParams << string(name: 'OVERRIDE_PUBLISH_NAME', value: triggerResult.publishName as String)
     }
 
-    echo "Triggering ${jobPath} | GROUP_UID=${groupId} | SCM_REF=${triggerResult.scmRef ?: '(HEAD)'} | RELEASE_TYPE=${releaseType} | RUN_TESTS=${enableTesting}"
+    echo "Triggering ${jobPath} | GROUP_UID=${groupId} | SCM_REF=${triggerResult.scmRef ?: '(HEAD)'} | RELEASE_TYPE=${releaseType} | RUN_TESTS=${enableTesting} | TCK_SUPPRESSED=${suppressTck}"
     build(job: jobPath, parameters: jobParams, wait: false, propagate: false)
     echo "✓ Triggered ${jobPath}"
 }
