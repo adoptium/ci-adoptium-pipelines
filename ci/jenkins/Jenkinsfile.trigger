@@ -133,7 +133,7 @@ List _unknownKeys(Map map, List allowed) {
 boolean suppressionMatches(Map match, Map effectiveParams, long nowMs) {
     Map params = (match.params ?: [:]) as Map
     for (Object name in params.keySet()) {
-        String actual = effectiveParams[name]?.toString()
+        String actual = effectiveParams[name]
         if (actual == null) { return false }
         String expected = params[name]?.toString() ?: ''
         boolean paramMatch
@@ -154,7 +154,7 @@ boolean suppressionMatches(Map match, Map effectiveParams, long nowMs) {
         if (!windowRange) { return false }
         boolean inWindow = nowMs >= (windowRange[0] as long) && nowMs < (windowRange[1] as long)
         Calendar nowCal = Calendar.getInstance(TimeZone.getTimeZone('UTC'))
-        nowCal.setTimeInMillis(nowMs)
+        nowCal.timeInMillis = nowMs
         echo "Window check: now=${nowCal.format('yyyy-MM-dd')} | inWindow=${inWindow}"
         return inWindow
     }

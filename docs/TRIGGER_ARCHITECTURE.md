@@ -142,7 +142,7 @@ trigger has — matching only uses what the entry specifies.
 }
 ```
 
-**Evaluation**
+#### Evaluation
 
 1. Each entry is evaluated on its own. `params` entries and `window` (when
    present) are ANDed together; an empty/absent `match` is a direct match.
