@@ -291,6 +291,92 @@ String checkExistingBuildForScmRef(String launchJobPath, String scmRef) {
 // ---------------------------------------------------------------------------
 
 /**
+ * Read an optional list-of-platform-names field ('platforms' or
+ * 'exclude_platforms') from a trigger_config.json version entry.
+ * Absent → empty list.  Errors if it is not a list of non-blank strings.
+ */
+List platformList(Map versionConfig, String field) {
+    Object raw = versionConfig[field]
+    if (raw == null) { return [] }
+    if (!(raw instanceof List)) {
+        error "trigger_config.json: '${field}' for ${versionConfig.version} must be a list of platform names, got: ${raw}"
+    }
+    List names = []
+    for (Object p in (raw as List)) {
+        String name = p?.toString()?.trim()
+        if (!name) {
+            error "trigger_config.json: '${field}' for ${versionConfig.version} contains an empty entry"
+        }
+        names << name
+    }
+    return names
+}
+
+/**
+ * Return the active platforms for a version, resolved exactly as
+ * Jenkinsfile.launch does ('Fetch Configuration'): targetConfigurations
+ * filtered to keys present in buildConfigurations, or every
+ * buildConfigurations key when targetConfigurations is absent.
+ * Reads configurations/jdk<N>_pipeline_config.json from the checked-out
+ * config-repo.
+ */
+List availablePlatforms(String jdkVersion) {
+    String vnum       = jdkVersion.replaceAll(/[^\d]/, '')
+    String configFile = "config-repo/configurations/jdk${vnum}_pipeline_config.json"
+    if (!fileExists(configFile)) {
+        error "Cannot resolve 'exclude_platforms' for ${jdkVersion}: ${configFile} not found"
+    }
+    Map parsed      = new JsonSlurper().parseText(readFile(configFile)) as Map
+    List targetList = parsed.targetConfigurations as List
+    List allKeys    = (parsed.buildConfigurations?.keySet() as List) ?: []
+    List active     = []
+    if (targetList != null) {
+        for (Object p in targetList) { if (allKeys.contains(p)) { active << p.toString() } }
+    } else {
+        for (Object p in allKeys) { active << p.toString() }
+    }
+    return active
+}
+
+/**
+ * Resolve the PLATFORMS value to send to the launch job from the optional
+ * "platforms" and "exclude_platforms" lists in the version's
+ * trigger_config.json entry.
+ *
+ *   launched = (platforms, or every active platform when absent/empty)
+ *              minus exclude_platforms
+ *
+ * Neither set (or both empty) → 'all'.  Otherwise a comma-separated string.
+ * When only 'platforms' is given it is passed through unchanged (the launch job
+ * validates the names against targetConfigurations).  'exclude_platforms'
+ * requires the active platform list, so it is read from the config repo.
+ * Excluded names that are not active platforms are ignored with a warning;
+ * an empty result is an error.
+ */
+String resolvePlatforms(Map versionConfig) {
+    List include = platformList(versionConfig, 'platforms')
+    List exclude = platformList(versionConfig, 'exclude_platforms')
+    if (!exclude) {
+        return include ? include.join(',') : 'all'
+    }
+
+    List available = availablePlatforms(versionConfig.version as String)
+    List unknown   = []
+    for (Object e in exclude) { if (!available.contains(e)) { unknown << e } }
+    if (unknown) {
+        echo "⚠️  ${versionConfig.version}: exclude_platforms entries not in active platforms ${available} — ignoring: ${unknown}"
+    }
+
+    List base = include ?: available
+    List result = []
+    for (Object p in base) { if (!exclude.contains(p)) { result << p } }
+    if (!result) {
+        error "trigger_config.json: ${versionConfig.version} 'platforms' minus 'exclude_platforms' leaves no platforms to build"
+    }
+    return result.join(',')
+}
+
+/**
  * Trigger the launch job for the given version.
  *
  * Only per-run overrides are sent — the remaining parameters keep their
@@ -304,7 +390,8 @@ String checkExistingBuildForScmRef(String launchJobPath, String scmRef) {
  * Per-run overrides sent:
  *   GROUP_UID              — deterministic trigger-sourced identifier (see buildTriggerGroupId)
  *   RELEASE_TYPE           — trigger-specific (WEEKLY / RELEASE)
- *   PLATFORMS              — always "all" from a trigger
+ *   PLATFORMS              — versionConfig.platforms minus exclude_platforms (comma-joined),
+ *                            otherwise "all"
  *   SCM_REF                — when provided by the trigger script
  *   OVERRIDE_PUBLISH_NAME  — when provided by the trigger script
  *   RUN_TESTS              — false when suppressTestingConditions resolves to "TESTS"
@@ -334,6 +421,7 @@ void triggerLaunchJob(String launchJobBase, String jdkVersion, Map deploymentDef
         enableTesting = false
     }
     boolean suppressTck = (suppression == 'TCK')
+    String platforms = resolvePlatforms(versionConfig)
 
     // Build a deterministic, human-readable GROUP_UID that encodes the trigger
     // source so any downstream build job can be traced back to its origin.
@@ -345,7 +433,7 @@ void triggerLaunchJob(String launchJobBase, String jdkVersion, Map deploymentDef
     List jobParams = [
         string(name: 'GROUP_UID',    value: groupId),
         string(name: 'RELEASE_TYPE', value: releaseType),
-        string(name: 'PLATFORMS',    value: 'all'),
+        string(name: 'PLATFORMS',    value: platforms),
         booleanParam(name: 'RUN_TESTS', value: enableTesting),
     ]
     if (suppressTck) {
@@ -358,7 +446,7 @@ void triggerLaunchJob(String launchJobBase, String jdkVersion, Map deploymentDef
         jobParams << string(name: 'OVERRIDE_PUBLISH_NAME', value: triggerResult.publishName as String)
     }
 
-    echo "Triggering ${jobPath} | GROUP_UID=${groupId} | SCM_REF=${triggerResult.scmRef ?: '(HEAD)'} | RELEASE_TYPE=${releaseType} | RUN_TESTS=${enableTesting} | TCK_SUPPRESSED=${suppressTck}"
+    echo "Triggering ${jobPath} | GROUP_UID=${groupId} | SCM_REF=${triggerResult.scmRef ?: '(HEAD)'} | RELEASE_TYPE=${releaseType} | PLATFORMS=${platforms} | RUN_TESTS=${enableTesting} | TCK_SUPPRESSED=${suppressTck}"
     build(job: jobPath, parameters: jobParams, wait: false, propagate: false)
     echo "✓ Triggered ${jobPath}"
 }
