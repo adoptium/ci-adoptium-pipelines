@@ -97,6 +97,8 @@ def build_stage_env(
     stage_param_values: dict[str, str],
     stage_id: str,
     config_repo_root: Path | None = None,
+    target_os: str | None = None,
+    architecture: str | None = None,
     extra: dict | None = None,
 ) -> dict:
     """
@@ -147,6 +149,8 @@ def build_stage_env(
         stage_param_values:  Dict of PARAM_NAME → value from collated stage params.
         stage_id:            Stage stem e.g. '020-build' — used to derive TARGET_DIR.
         config_repo_root:    Path to the checked-out config repo, or None.
+        target_os:           Value for {os} placeholders in stage constants.
+        architecture:        Value for {arch} placeholders in stage constants.
         extra:               Additional env vars to merge in last (highest priority).
 
     Returns:
@@ -165,7 +169,9 @@ def build_stage_env(
     # Inject stage constants (BUILD_OUTPUT_DIR etc.) so stage scripts can read
     # them as env vars without sourcing load-stage-constants.sh themselves.
     # setdefault preserves any value already in the ambient environment.
-    _stage_constants = _lsc.load_stage_constants(script_dir, config_repo_root)
+    _stage_constants = _lsc.load_stage_constants(
+        script_dir, config_repo_root, target_os, architecture
+    )
     if "BUILD_OUTPUT_DIR" not in _stage_constants:
         raise KeyError(
             "BUILD_OUTPUT_DIR is not defined in stage-constants.properties — "

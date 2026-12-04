@@ -180,6 +180,8 @@ class StageExecutor:
             stage_param_values=self.stage_param_values,
             stage_id=stage_id,
             config_repo_root=self._config_repo_root(),
+            target_os=self._args.target_os,
+            architecture=self._args.architecture,
             extra=extra,
         )
 

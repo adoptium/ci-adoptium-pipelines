@@ -23,6 +23,11 @@
 #   source "${PIPELINE_LIB}/load-stage-constants.sh"
 #   # BUILD_OUTPUT_DIR (and any vendor additions) now available as env vars.
 #
+# Values may contain {os} and {arch} placeholders, e.g.
+#   BUILD_OUTPUT_DIR=build_output/{os}/{arch}/temurin
+# which are replaced with CONFIG_TARGET_OS and CONFIG_ARCHITECTURE respectively
+# (left untouched when those variables are unset).
+#
 # The file is intentionally idempotent: sourcing it multiple times is safe.
 
 _load_properties_file() {
@@ -35,6 +40,8 @@ _load_properties_file() {
 		[[ "${line}" =~ ^[A-Za-z_][A-Za-z0-9_]*= ]] || continue
 		local key="${line%%=*}"
 		local value="${line#*=}"
+		[[ -n "${CONFIG_TARGET_OS:-}" ]] && value="${value//\{os\}/${CONFIG_TARGET_OS}}"
+		[[ -n "${CONFIG_ARCHITECTURE:-}" ]] && value="${value//\{arch\}/${CONFIG_ARCHITECTURE}}"
 		# Only set if not already set (preserves runner-injected vendor values)
 		# ${var+x} expands to "x" if var is set (even to empty), else empty.
 		# This works in Bash 3.2+ (macOS default) unlike [[ -v var ]].

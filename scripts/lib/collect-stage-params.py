@@ -135,6 +135,8 @@ import urllib.request
 from pathlib import Path
 from typing import Dict, List, Match, Optional, Set, Tuple  # Tuple used in all_param_names type
 
+from load_stage_constants import resolve_platform_placeholders
+
 # ---------------------------------------------------------------------------
 # Constants
 # ---------------------------------------------------------------------------
@@ -496,6 +498,8 @@ def collect(
     vendor_scripts_dir: Optional[Path],
     vendor_raw_base_url: Optional[str],
     orchestrated_stages: Optional[Set[str]] = None,
+    target_os: Optional[str] = None,
+    architecture: Optional[str] = None,
 ) -> dict:
     """
     Collate stage *.params.json files into a single structured output dict.
@@ -508,6 +512,10 @@ def collect(
 
     When orchestrated_stages is provided only stems whose ID appears in that
     set are processed — all others are silently skipped.
+
+    Constants values may use {os} / {arch} placeholders (e.g.
+    BUILD_OUTPUT_DIR=build_output/{os}/{arch}/temurin); they are resolved from
+    target_os / architecture when supplied, otherwise left as-is.
 
     Returns:
         {
@@ -557,6 +565,8 @@ def collect(
                 constants.update(_parse_properties_content(v_content))
         except Exception:
             pass
+
+    constants = resolve_platform_placeholders(constants, target_os, architecture)
 
     def in_scope(stem: str) -> bool:
         return not orchestrated_stages or stem in orchestrated_stages
@@ -836,6 +846,22 @@ Examples:
         ),
     )
     parser.add_argument(
+        "--target-os",
+        default=os.environ.get("CONFIG_TARGET_OS"),
+        help=(
+            "Value substituted for {os} in stage constants (e.g. linux, windows, mac, aix). "
+            "Defaults to $CONFIG_TARGET_OS."
+        ),
+    )
+    parser.add_argument(
+        "--architecture",
+        default=os.environ.get("CONFIG_ARCHITECTURE"),
+        help=(
+            "Value substituted for {arch} in stage constants (e.g. x64, aarch64, ppc64). "
+            "Defaults to $CONFIG_ARCHITECTURE."
+        ),
+    )
+    parser.add_argument(
         "--output", required=True, help="Path to write the collated output JSON"
     )
     args = parser.parse_args()
@@ -869,6 +895,8 @@ Examples:
             vendor_scripts_dir=vendor_dir,
             vendor_raw_base_url=args.vendor_raw_base_url,
             orchestrated_stages=orchestrated,
+            target_os=args.target_os,
+            architecture=args.architecture,
         )
     except (ValueError, RuntimeError) as e:
         print(f"ERROR: {e}", file=sys.stderr)

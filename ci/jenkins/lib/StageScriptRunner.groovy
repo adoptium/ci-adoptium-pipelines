@@ -207,17 +207,38 @@ private Map<String, String> _parseProperties(String path) {
 }
 
 /**
+ * Replace {os} and {arch} placeholders in constant values with the pipeline's
+ * CONFIG_TARGET_OS / CONFIG_ARCHITECTURE.  A placeholder is left untouched when
+ * the corresponding env var is not set.
+ */
+@NonCPS
+private Map<String, String> _resolvePlatformPlaceholders(Map<String, String> constants, String targetOs, String architecture) {
+    Map<String, String> result = [:]
+    constants.each { String k, String v ->
+        String resolved = v
+        if (targetOs)     { resolved = resolved.replace('{os}', targetOs) }
+        if (architecture) { resolved = resolved.replace('{arch}', architecture) }
+        result[k] = resolved
+    }
+    return result
+}
+
+/**
  * Load merged stage constants from core + optional vendor properties files.
  *
  * Reads scripts/stages/stage-constants.properties (core defaults) and, when
  * config-repo/vendor-scripts/vendor-constants.properties exists, overlays
  * vendor values on top.  Returns a Map<String,String> of all constants.
+ *
+ * Values may contain {os} and {arch} placeholders (e.g.
+ * BUILD_OUTPUT_DIR=build_output/{os}/{arch}/temurin) which are resolved from
+ * env.CONFIG_TARGET_OS and env.CONFIG_ARCHITECTURE.
  */
 Map<String, String> loadStageConstants() {
     Map<String, String> constants = _parseProperties('scripts/stages/stage-constants.properties')
     Map<String, String> vendor    = _parseProperties('config-repo/vendor-scripts/vendor-constants.properties')
     constants.putAll(vendor)
-    return constants
+    return _resolvePlatformPlaceholders(constants, env.CONFIG_TARGET_OS, env.CONFIG_ARCHITECTURE)
 }
 
 /**

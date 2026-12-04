@@ -36,6 +36,8 @@ def collect_stage_params(
     vendor_scripts_dir: Path | None,
     silent: bool = False,
     orchestrated_stages: list[str] | None = None,
+    target_os: str | None = None,
+    architecture: str | None = None,
 ) -> dict:
     """
     Run scripts/lib/collect-stage-params.py and return the parsed output.
@@ -46,6 +48,8 @@ def collect_stage_params(
         silent:               Suppress stdout (used when building --help text).
         orchestrated_stages:  List of stage IDs to include; stems not in this
                               list are skipped by the collator.
+        target_os:            Value for {os} placeholders in stage constants.
+        architecture:         Value for {arch} placeholders in stage constants.
 
     Returns:
         Dict with keys 'groups' and 'paramNames', or empty structure on failure.
@@ -70,6 +74,10 @@ def collect_stage_params(
         cmd += ["--vendor-scripts-dir", str(vendor_scripts_dir)]
     if orchestrated_stages:
         cmd += ["--orchestrated-stages", ",".join(orchestrated_stages)]
+    if target_os:
+        cmd += ["--target-os", target_os]
+    if architecture:
+        cmd += ["--architecture", architecture]
 
     result = subprocess.run(cmd, capture_output=True, text=True, check=False)
     if result.returncode != 0:

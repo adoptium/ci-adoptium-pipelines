@@ -276,6 +276,8 @@ def main() -> int:
         script_dir,
         vendor_dir if vendor_dir.exists() else None,
         orchestrated_stages=_LOCAL_STAGES,
+        target_os=args.target_os,
+        architecture=args.architecture,
     )
     executor.load_stage_metadata(collated)
 

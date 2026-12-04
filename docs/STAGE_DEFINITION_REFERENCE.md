@@ -150,7 +150,7 @@ Optional wall-clock timeout in minutes for this stage.
 A list of glob patterns declaring which artifacts this stage requires as inputs from the build artifact store (e.g. `["${BUILD_OUTPUT_DIR}/*sbom*.json"]`, `["${BUILD_OUTPUT_DIR}/*.tar.gz"]`, `["**/*"]`).
 
 - `pipeline-config.json` is always implicitly included at the artifact store root regardless of this list.
-- Supports variable substitution using `${VAR}` or `$VAR` syntax (e.g. `${BUILD_OUTPUT_DIR}`). Variables defined in `stage-constants.properties` / `vendor-constants.properties` or the environment are expanded during collation and at runtime.
+- Supports variable substitution using `${VAR}` or `$VAR` syntax (e.g. `${BUILD_OUTPUT_DIR}`). Variables defined in `stage-constants.properties` / `vendor-constants.properties` or the environment are expanded during collation and at runtime. Constant values may themselves contain `{os}` and `{arch}` placeholders (e.g. `BUILD_OUTPUT_DIR=build_output/{os}/{arch}/temurin`), which are replaced with the pipeline's `TARGET_OS` / `ARCHITECTURE` when constants are loaded.
 - In Jenkins, `PipelineHelper.initializeStage()` resolves these patterns from collated stage params and passes them to `copyArtifacts`.
 - In the local runner, `WorkspaceManager.restore_stage_inputs()` restores matching files from `build_artifacts/` into the stage workspace.
 - Patterns match files as they sit in the artifact store. Stages that need to read JDK binaries produced by `020-build` should use patterns like `${BUILD_OUTPUT_DIR}/*.tar.gz` or `${BUILD_OUTPUT_DIR}/*sbom*.json` so they target the `build_output/` sub-directory explicitly.

@@ -106,11 +106,18 @@ def _make_group(name: str, params: list, description: str = "") -> dict:
     return {"name": name, "description": description, "parameters": params}
 
 
-def _collect(stage_dir: Path, vendor_dir: Path | None = None) -> dict:
+def _collect(
+    stage_dir: Path,
+    vendor_dir: Path | None = None,
+    target_os: str | None = None,
+    architecture: str | None = None,
+) -> dict:
     return collect(
         default_stages_dir=stage_dir,
         vendor_scripts_dir=vendor_dir,
         vendor_raw_base_url=None,
+        target_os=target_os,
+        architecture=architecture,
     )
 
 
@@ -688,6 +695,38 @@ class TestStageDisabled(unittest.TestCase):
         )
         self.assertEqual(
             stages[0].get("stageOutputArtifacts"), ["custom_output/*sbom*.json"]
+        )
+
+    def test_constants_os_arch_placeholders_resolved(self):
+        """{os}/{arch} placeholders in constants are resolved from target_os/architecture."""
+        with tempfile.TemporaryDirectory() as tmp:
+            default_dir = Path(tmp) / "stages"
+            vendor_dir = Path(tmp) / "vendor"
+            default_dir.mkdir()
+            vendor_dir.mkdir()
+            (default_dir / "stage-constants.properties").write_text("BUILD_OUTPUT_DIR=build_output\n")
+            (vendor_dir / "vendor-constants.properties").write_text(
+                "BUILD_OUTPUT_DIR=build_output/{os}/{arch}/temurin\n"
+            )
+            data = {
+                "stageId": "090-sbom-sign",
+                "stageDisabled": False,
+                "stageCondition": [],
+                "stageInputArtifacts": ["${BUILD_OUTPUT_DIR}/*sbom*.json"],
+                "stageOutputArtifacts": [],
+                "parameterGroups": [],
+            }
+            (default_dir / "090-sbom-sign.params.json").write_text(json.dumps(data))
+            resolved = _collect(default_dir, vendor_dir=vendor_dir, target_os="aix", architecture="ppc64")
+            unresolved = _collect(default_dir, vendor_dir=vendor_dir)
+
+        self.assertEqual(
+            _stages_for(resolved, "090-sbom-sign")[0]["stageInputArtifacts"],
+            ["build_output/aix/ppc64/temurin/*sbom*.json"],
+        )
+        self.assertEqual(
+            _stages_for(unresolved, "090-sbom-sign")[0]["stageInputArtifacts"],
+            ["build_output/{os}/{arch}/temurin/*sbom*.json"],
         )
 
 
