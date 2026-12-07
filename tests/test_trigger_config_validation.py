@@ -242,9 +242,24 @@ class TestCurrentTemurinConfigIsValid(unittest.TestCase):
         triggers = [
             {
                 "type": "detect-ga-tag",
+                "triggerParams": [
+                    {"name": "BUILD_REF", "value": "master"},
+                    {"name": "AQA_REF", "value": "master"},
+                ],
                 "versions": [
+                    {"version": "jdk8", "enabled": True},
                     {"version": "jdk21", "enabled": True},
                     {"version": "jdk27", "enabled": True},
+                ],
+            },
+            {
+                "type": "detect-ga-tag-aarch32",
+                "triggerParams": [
+                    {"name": "BUILD_REF", "value": "master"},
+                    {"name": "AQA_REF", "value": "master"},
+                ],
+                "versions": [
+                    {"version": "jdk8", "enabled": True},
                 ],
             },
             {
@@ -260,6 +275,28 @@ class TestCurrentTemurinConfigIsValid(unittest.TestCase):
                     {"version": "jdk26", "enabled": True},
                 ],
             },
+        ]
+        self.assertEqual(validate_trigger_config(triggers), [])
+
+    def test_trigger_params_configuration(self):
+        """triggerParams at trigger-level and version-level passes validation."""
+        triggers = [
+            {
+                "type": "detect-ga-tag",
+                "triggerParams": [
+                    {"name": "BUILD_REF", "value": "master"},
+                    {"name": "AQA_REF", "value": "master"},
+                ],
+                "versions": [
+                    {
+                        "version": "jdk8",
+                        "triggerParams": [
+                            {"name": "BUILD_REF", "value": "custom-branch"}
+                        ],
+                        "enabled": True,
+                    }
+                ],
+            }
         ]
         self.assertEqual(validate_trigger_config(triggers), [])
 

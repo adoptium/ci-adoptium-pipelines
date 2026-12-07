@@ -377,6 +377,48 @@ String resolvePlatforms(Map versionConfig) {
 }
 
 /**
+ * Parse a triggerParams value (from trigger level or version level) into a flat Map of key/value pairs.
+ *
+ * Supports:
+ *   - List of { name: '...', value: '...' } or { key: '...', value: '...' } objects
+ *   - List of single-key { FOO: 'bar' } maps
+ *   - Map of { FOO: 'bar', BAZ: 'qux' }
+ */
+Map parseTriggerParams(Object raw) {
+    if (raw == null) { return [:] }
+    Map result = [:]
+    if (raw instanceof Map) {
+        (raw as Map).each { Object k, Object v ->
+            if (k != null && v != null) {
+                result[k.toString()] = v
+            }
+        }
+    } else if (raw instanceof List) {
+        for (Object item in (raw as List)) {
+            if (item instanceof Map) {
+                Map m = item as Map
+                if (m.containsKey('name') && m.containsKey('value')) {
+                    if (m.name != null && m.value != null) {
+                        result[m.name.toString()] = m.value
+                    }
+                } else if (m.containsKey('key') && m.containsKey('value')) {
+                    if (m.key != null && m.value != null) {
+                        result[m.key.toString()] = m.value
+                    }
+                } else {
+                    m.each { Object k, Object v ->
+                        if (k != null && v != null) {
+                            result[k.toString()] = v
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return result
+}
+
+/**
  * Trigger the launch job for the given version.
  *
  * Only per-run overrides are sent — the remaining parameters keep their
@@ -397,6 +439,7 @@ String resolvePlatforms(Map versionConfig) {
  *   RUN_TESTS              — false when suppressTestingConditions resolves to "TESTS"
  *   ENABLE_TCK             — only sent (as false) when suppressTestingConditions
  *                            resolves to "TCK"; otherwise the default is kept
+ *   triggerParams          — static parameters configured at trigger or version level
  *
  * @param launchJobBase      Jenkins path to the Build_openjdk_launchers folder
  * @param jdkVersion         Version string, e.g. "jdk21"
@@ -405,10 +448,11 @@ String resolvePlatforms(Map versionConfig) {
  * @param triggerResult      Parsed trigger-result.json Map from the trigger script
  * @param releaseType        RELEASE_TYPE value to forward, e.g. "WEEKLY" or "RELEASE"
  * @param triggerType        Trigger type stem, e.g. "detect-ga-tag"
+ * @param triggerLevelParams Optional Map of parsed trigger-level triggerParams
  */
 void triggerLaunchJob(String launchJobBase, String jdkVersion, Map deploymentDefaults,
                       Map versionConfig, Map triggerResult, String releaseType,
-                      String triggerType) {
+                      String triggerType, Map triggerLevelParams = [:]) {
     String vnum    = jdkVersion.replaceAll(/[^\d]/, '')
     String jobPath = "${launchJobBase}/Build_openjdk${vnum}_launch"
 
@@ -446,7 +490,19 @@ void triggerLaunchJob(String launchJobBase, String jdkVersion, Map deploymentDef
         jobParams << string(name: 'OVERRIDE_PUBLISH_NAME', value: triggerResult.publishName as String)
     }
 
-    echo "Triggering ${jobPath} | GROUP_UID=${groupId} | SCM_REF=${triggerResult.scmRef ?: '(HEAD)'} | RELEASE_TYPE=${releaseType} | PLATFORMS=${platforms} | RUN_TESTS=${enableTesting} | TCK_SUPPRESSED=${suppressTck}"
+    // Forward any static trigger parameters configured at the trigger or version level.
+    Map versionLevelParams = parseTriggerParams(versionConfig.triggerParams)
+    Map customParams = [:] + (triggerLevelParams ?: [:]) + versionLevelParams
+    customParams.each { String name, Object val ->
+        if (val instanceof Boolean) {
+            jobParams << booleanParam(name: name, value: val as boolean)
+        } else {
+            jobParams << string(name: name, value: val?.toString() ?: '')
+        }
+    }
+
+    String extraLog = customParams ? " | TRIGGER_PARAMS=${customParams}" : ''
+    echo "Triggering ${jobPath} | GROUP_UID=${groupId} | SCM_REF=${triggerResult.scmRef ?: '(HEAD)'} | RELEASE_TYPE=${releaseType} | PLATFORMS=${platforms} | RUN_TESTS=${enableTesting} | TCK_SUPPRESSED=${suppressTck}${extraLog}"
     build(job: jobPath, parameters: jobParams, wait: false, propagate: false)
     echo "✓ Triggered ${jobPath}"
 }
@@ -573,6 +629,8 @@ pipeline {
 
                     List versions           = new JsonSlurper().parseText(params.TRIGGER_VERSIONS_JSON) as List
                     Map  deploymentDefaults = new JsonSlurper().parseText(params.DEFAULT_PARAMETERS_JSON) as Map
+                    Object rawTriggerParams = params.TRIGGER_PARAMS_JSON ? new JsonSlurper().parseText(params.TRIGGER_PARAMS_JSON) : []
+                    Map  triggerLevelParams = parseTriggerParams(rawTriggerParams)
                     String triggerType      = params.TRIGGER_TYPE
                     String deploymentBase   = params.PIPELINE_BASE_FOLDER?.trim()
                         ? "${params.PIPELINE_BASE_FOLDER}/${params.DEPLOYMENT_NAME}"
@@ -609,7 +667,7 @@ pipeline {
 
                                 if (dedupBuildType == 'NONE') {
                                     triggerLaunchJob(launchJobBase, version, deploymentDefaults,
-                                        versionConfig, result, releaseType, triggerType)
+                                        versionConfig, result, releaseType, triggerType, triggerLevelParams)
 
                                 } else if (dedupBuildType == 'NOT_ALREADY_BUILT') {
                                     String scmRef = result.scmRef as String
@@ -645,7 +703,7 @@ pipeline {
                                     } else {
                                         // NOT_FOUND — trigger
                                         triggerLaunchJob(launchJobBase, version, deploymentDefaults,
-                                            versionConfig, result, releaseType, triggerType)
+                                            versionConfig, result, releaseType, triggerType, triggerLevelParams)
                                     }
                                 } else {
                                     error "Unknown dedupBuildType '${dedupBuildType}' returned in trigger-result.json"

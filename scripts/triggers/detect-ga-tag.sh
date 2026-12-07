@@ -116,10 +116,14 @@ main() {
 		log_info "Using default buildTagPattern for ${version}: ${build_tag_pattern}"
 	fi
 
+	local publish_name_map
+	publish_name_map=$(get_config_value "${cfg}" ".publishNameMap" 2>/dev/null || true)
+
 	log_info "monitorRepo      : ${monitor_repo}"
 	log_info "version          : ${version}"
 	log_info "gaTagPattern     : ${ga_tag_pattern}"
 	log_info "buildTagPattern  : ${build_tag_pattern}"
+	[ -n "${publish_name_map}" ] && log_info "publishNameMap   : ${publish_name_map}"
 
 	# Step 1 — find the latest GA tag on monitorRepo matching gaTagPattern
 	log_info "Querying ${monitor_repo} for latest GA tag..."
@@ -247,12 +251,24 @@ main() {
 	fi
 	log_info "Resolved scmRef: ${scm_ref}"
 
-	${TRIGGER_UTILS} write-trigger-result "${TARGET_DIR}" \
-		"detected=true" \
-		"shouldTrigger=true" \
-		"scmRef=${scm_ref}" \
-		"releaseType=RELEASE" \
+	local publish_name=""
+	if [ -n "${publish_name_map}" ]; then
+		publish_name=$(echo "${scm_ref}" | sed "${publish_name_map}")
+		log_info "publishName      : ${publish_name}"
+	fi
+
+	local result_args=(
+		"detected=true"
+		"shouldTrigger=true"
+		"scmRef=${scm_ref}"
+		"releaseType=RELEASE"
 		"dedupBuildType=NOT_ALREADY_BUILT"
+	)
+	if [ -n "${publish_name}" ]; then
+		result_args+=("publishName=${publish_name}")
+	fi
+
+	${TRIGGER_UTILS} write-trigger-result "${TARGET_DIR}" "${result_args[@]}"
 
 	log_info "trigger-result.json written to ${TARGET_DIR}"
 	log_section "detect-ga-tag — Complete"

@@ -62,6 +62,10 @@ All trigger scripts (whether core or vendor-defined) are governed by the same un
   "triggers": [
     {
       "type": "<trigger-type-stem>",
+      "triggerParams": [
+        { "name": "BUILD_REF", "value": "master" },
+        { "name": "AQA_REF", "value": "master" }
+      ],
       "versions": [
         {
           "version":             "jdk21",
@@ -110,6 +114,7 @@ All trigger scripts (whether core or vendor-defined) are governed by the same un
 | `platforms` | all | no | `all` | List of platform names (keys of the version's `targetConfigurations`) to build when this trigger fires, e.g. `["x86-64_linux", "aarch64_linux"]`. Absent or empty → every active platform. Unknown names fail the launch job's "Determine Platforms" stage |
 | `exclude_platforms` | all | no | `[]` | List of platform names to remove from the launched set. Launched platforms = `platforms` (or every active platform when `platforms` is absent) minus `exclude_platforms`, e.g. `["s390x_linux"]` builds "all" except s390x. The result is sent to the launch job as a comma-separated `PLATFORMS` value. The active platform list is read from `config-repo/configurations/jdk<N>_pipeline_config.json` (`targetConfigurations`). Names that are not active platforms are ignored with a warning; if nothing is left the trigger run fails |
 | `suppressTestingConditions` | all | no | `[]` (never suppress) | List of `{ match, suppress }` entries; matching entries force `RUN_TESTS` (`TESTS`) or `ENABLE_TCK` (`TCK`) to false |
+| `triggerParams` | all | no | `[]` / `{}` | Optional list of `{ name, value }` / `{ key, value }` objects or key-value map of static launch job parameters. Can be specified at the trigger level and/or version level. |
 | `enabled` | all | yes | — | Set `false` to disable this version without removing it |
 
 ### `buildTagPattern` defaults

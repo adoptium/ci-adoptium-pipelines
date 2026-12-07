@@ -630,9 +630,13 @@ println '✓ Launch orchestrator jobs created successfully\n'
 // ============================================================================
 
 if (deployments && triggerConfig.triggers) {
-    // Build a lookup map: triggerType → versions list from trigger_config.json
+    // Build lookup maps: triggerType → versions list, triggerType → triggerParams
     def triggerVersionsMap = [:]
-    triggerConfig.triggers.each { Map t -> triggerVersionsMap[t.type] = t.versions ?: [] }
+    def triggerParamsMap = [:]
+    triggerConfig.triggers.each { Map t ->
+        triggerVersionsMap[t.type] = t.versions ?: []
+        triggerParamsMap[t.type]   = t.triggerParams ?: []
+    }
 
     println 'Creating trigger jobs:'
     deployments.each { Map dep ->
@@ -683,6 +687,9 @@ if (deployments && triggerConfig.triggers) {
                         description('Trigger type stem — baked in at generation time')
                         trim(true)
                     }
+                    textParam('TRIGGER_PARAMS_JSON',
+                        groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson(triggerParamsMap[triggerType] ?: [])),
+                        'JSON array or object of trigger-level custom parameters — baked in at generation time')
                     textParam('TRIGGER_VERSIONS_JSON',
                         groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson(versions)),
                         'JSON array of enabled version configs for this trigger type — baked in at generation time')
