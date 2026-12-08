@@ -454,8 +454,12 @@ def createLaunchJobParams = { Map dep, String version, List platforms, Map defau
             description('Group identifier for this launch run. Auto-generated if empty.')
             trim(true)
         }
-        choiceParam('PLATFORMS', ['all'] + platforms,
-            'Select platform to build, or "all" for all available platforms')
+        stringParam {
+            name('PLATFORMS')
+            defaultValue('all')
+            description("Comma-separated platforms to build, or \"all\" for all available platforms. Available: ${platforms.join(', ')}")
+            trim(true)
+        }
         // Honour defaultParams.RELEASE_TYPE by placing the configured default first.
         def allReleaseTypes  = ['NIGHTLY', 'WEEKLY', 'RELEASE']
         def releaseTypeDefault = defaultParams?.RELEASE_TYPE?.toString()?.trim()
