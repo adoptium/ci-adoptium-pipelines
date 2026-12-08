@@ -72,6 +72,8 @@ limitations under the License.
  *
  * Config env vars (set by ConfigHelper.generatePipelineConfig):
  *   CONFIG_DOCKER_IMAGE      — image to run (e.g. ghcr.io/adoptium/adoptium_build_image:centos7_linux-amd64)
+ *                              Images beginning with "localhost/" are assumed to already exist in the
+ *                              node's local docker/podman image store and are never pulled.
  *   CONFIG_DOCKER_REGISTRY   — registry URL for login (optional)
  *   CONFIG_DOCKER_CREDENTIAL — Jenkins credential ID for registry login (optional)
  *   CONFIG_DOCKER_ARGS       — extra args forwarded to `docker run`
@@ -97,6 +99,18 @@ limitations under the License.
 boolean isPodmanNode() {
     final int PODMAN_EXIT_SUCCESS = 0
     return sh(script: 'docker --version 2>&1 | grep -qi podman', returnStatus: true) == PODMAN_EXIT_SUCCESS
+}
+
+/**
+ * Return true when the image is expected to exist only in the node's local
+ * image store (name begins with "localhost/").
+ *
+ * Such images are never pulled from a remote registry and are never given a
+ * registry prefix — they must already be present in the local docker/podman
+ * images on the node.
+ */
+boolean isLocalImage(String image) {
+    return image.startsWith('localhost/')
 }
 
 /**
@@ -142,8 +156,12 @@ void runInDockerContainer(String image, String extraArgs, Closure body) {
     String hostHome    = sh(script: 'echo $HOME', returnStdout: true).trim()
     String containerId = ''
     try {
-        echo "Pulling image (docker): ${image}"
-        sh "docker pull '${image}'"
+        if (isLocalImage(image)) {
+            echo "Using local image (docker), skipping pull: ${image}"
+        } else {
+            echo "Pulling image (docker): ${image}"
+            sh "docker pull '${image}'"
+        }
 
         echo "Starting Docker container: ${image}"
         containerId = sh(
@@ -205,8 +223,12 @@ void runInPodmanContainer(String image, String extraArgs, Closure body) {
     String hostHome    = sh(script: 'echo $HOME', returnStdout: true).trim()
     String containerId = ''
     try {
-        echo "Pulling image (podman): ${image}"
-        sh "podman pull '${image}'"
+        if (isLocalImage(image)) {
+            echo "Using local image (podman), skipping pull: ${image}"
+        } else {
+            echo "Pulling image (podman): ${image}"
+            sh "podman pull '${image}'"
+        }
 
         echo "Starting Podman container: ${image}"
         containerId = sh(
@@ -272,8 +294,9 @@ void withBuildAgent(Closure body) {
         boolean podman    = podmanNode
         String runtime    = podman ? 'podman' : 'docker'
 
-        // Podman requires fully-qualified image names.
-        if (podman && !registry && isUnqualifiedImageName(image)) {
+        // Podman requires fully-qualified image names.  Local-only images
+        // ("localhost/...") are already qualified and must not be prefixed.
+        if (podman && !registry && !isLocalImage(image) && isUnqualifiedImageName(image)) {
             image = 'docker.io/' + image
             echo "Resolved image to fully-qualified name: ${image}"
         }
