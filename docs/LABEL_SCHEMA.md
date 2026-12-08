@@ -262,13 +262,26 @@ written literally in the template.
 | `riscv64`              | `riscv`                   |
 | `sparcv9`              | `sparcv9`                 |
 
+### `{additionalNodeLabels}` placeholder
+
+`{additionalNodeLabels}` is replaced with the platform entry's
+`additionalNodeLabels` value (already in the `sw.*` / `hw.*` / `ci.*` schema, so
+it is inserted verbatim).  It is not added implicitly — only stages whose
+template contains the placeholder receive the labels.  If the platform has no
+`additionalNodeLabels`, the placeholder and its adjacent `&&` are removed.
+
+| Template | `additionalNodeLabels` | Resolved |
+|----------|------------------------|----------|
+| `ci.role.build&&sw.os.{os}&&hw.arch.{arch}&&{additionalNodeLabels}` | `sw.tool.xcode.15_0_1` (mac, aarch64) | `ci.role.build&&sw.os.mac&&hw.arch.aarch64&&sw.tool.xcode.15_0_1` |
+| `ci.role.build&&sw.os.{os}&&hw.arch.{arch}&&{additionalNodeLabels}` | *(none)* (linux, x64) | `ci.role.build&&sw.os.linux&&hw.arch.x86` |
+
 ### Example resolved labels
 
 For a build with `"os": "mac"`, `"arch": "aarch64"`:
 
 | Stage          | Template                                    | Resolved                                          |
 |----------------|---------------------------------------------|---------------------------------------------------|
-| Build          | `ci.role.build&&sw.os.{os}&&hw.arch.{arch}` | `ci.role.build&&sw.os.mac&&hw.arch.aarch64`       |
+| Build          | `ci.role.build&&sw.os.{os}&&hw.arch.{arch}&&{additionalNodeLabels}` | `ci.role.build&&sw.os.mac&&hw.arch.aarch64` (no `additionalNodeLabels`) |
 | Smoke Tests    | `ci.role.build&&sw.os.{os}&&hw.arch.{arch}` | `ci.role.build&&sw.os.mac&&hw.arch.aarch64`       |
 | AQA Tests      | `ci.role.test&&hw.arch.{arch}`              | `ci.role.test&&hw.arch.aarch64`                   |
 | Initialize     | `ci.role.worker`                            | `ci.role.worker`                                  |

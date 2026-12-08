@@ -73,12 +73,13 @@ Jenkins-specific configuration. Contains two groups: **job-creation settings** (
 
 ```json
 {
+  "pipelineBaseFolder": "Adoptium_Pipelines",
   "jenkinsfilePath": "ci/jenkins/Jenkinsfile.declarative",
   "pipelineTimeoutHours": 8,
   "stageAgentLabels": {
     "__any__":               "ci.role.worker",
     "010-initialize":         "ci.role.worker",
-    "020-build":              "ci.role.build&&sw.os.{os}&&hw.arch.{arch}",
+    "020-build":              "ci.role.build&&sw.os.{os}&&hw.arch.{arch}&&{additionalNodeLabels}",
     "030-internal-code-sign": "eclipse-codesign",
     "040-assemble-images":    "ci.role.build&&sw.os.{os}&&hw.arch.{arch}",
     "060-post-build-code-sign": "ci.role.worker",
@@ -88,9 +89,9 @@ Jenkins-specific configuration. Contains two groups: **job-creation settings** (
     "100-digital-artifact-sign": "ci.role.worker",
     "110-verify-signing":     "ci.role.worker",
     "120-validate-sbom":      "ci.role.build&&sw.os.{os}&&hw.arch.{arch}",
-    "130-smoke-tests":        "ci.role.build&&sw.os.{os}&&hw.arch.{arch}",
-    "140-aqa-tests":          "ci.role.build&&hw.arch.{arch}",
-    "150-tck-tests":          "ci.role.build&&hw.arch.{arch}",
+    "130-smoke-tests":        "ci.role.test&&sw.os.{os}&&hw.arch.{arch}",
+    "140-aqa-tests":          "ci.role.test&&hw.arch.{arch}",
+    "150-tck-tests":          "ci.role.test&&hw.arch.{arch}",
     "190-publish":            "ci.role.worker",
     "200-reproducible-compare": "ci.role.build&&sw.os.{os}&&hw.arch.{arch}"
   },
@@ -117,11 +118,56 @@ Jenkins-specific configuration. Contains two groups: **job-creation settings** (
           "artifactDaysToKeep": 7,
           "artifactNumToKeep": 10
         }
-      }
+      },
+      "authorization": {
+        "inheritParent": false,
+        "permissions": [
+          { "permission": "Job/Build",     "grantee": "AdoptOpenJDK*build" },
+          { "permission": "Job/Cancel",    "grantee": "AdoptOpenJDK*build" },
+          { "permission": "Job/Configure", "grantee": "AdoptOpenJDK*build" },
+          { "permission": "Job/Read",      "grantee": "AdoptOpenJDK*build" },
+          { "permission": "Job/Workspace", "grantee": "AdoptOpenJDK*build" },
+          { "permission": "Run/Update",    "grantee": "AdoptOpenJDK*build" },
+          { "permission": "Job/Read",      "grantee": "eclipse-temurin-bot" }
+        ]
+      },
+      "triggers": [
+        { "type": "detect-ga-tag", "cronSchedule": "H * * * *" }
+      ]
+    },
+    {
+      "name": "beta",
+      "folder": "beta",
+      "description": "EA/beta and weekly HEAD development pipeline",
+      "jobConfiguration": {
+        "defaultParameters": {
+          "VARIANT": "temurin",
+          "CLEAN_WORKSPACE_AFTER_STAGE": true,
+          "CREATE_SBOM": true,
+          "RUN_TESTS": true,
+          "ENABLE_INSTALLERS": true,
+          "SIGN_ARTIFACTS": true,
+          "PUBLISH_ARTIFACTS": true,
+          "RUN_REPRODUCIBLE_COMPARE": false,
+          "RELEASE_TYPE": "WEEKLY"
+        },
+        "logRotation": {
+          "daysToKeep": 250,
+          "numToKeep": 60,
+          "artifactDaysToKeep": 250,
+          "artifactNumToKeep": 2
+        }
+      },
+      "triggers": [
+        { "type": "detect-build-tag-for-github-release", "cronSchedule": "H 20 * * *" },
+        { "type": "weekly-head",                         "cronSchedule": "H 7 * * 6" }
+      ]
     }
   ]
 }
 ```
+
+> The example shows two deployments: `release` sets an `authorization` block (restricted ACLs, parent permissions not inherited) and a single trigger; `beta` omits `authorization` (inherits the parent folder's permissions) and declares two triggers. Both `authorization` and `triggers` are optional per deployment. The migration tool does not generate either — add them by hand after generation.
 
 ### Extended Fields
 
@@ -129,7 +175,7 @@ Jenkins-specific configuration. Contains two groups: **job-creation settings** (
 |---|---|---|---|
 | `jenkinsfilePath` | string | ✅ | Relative path within the pipeline repository to the Jenkinsfile |
 | `pipelineTimeoutHours` | integer | ☑️ default `8` | Maximum wall-clock hours a platform build pipeline run is allowed before Jenkins aborts it. Applied as a job-level `buildTimeoutWrapper` (Build Timeout plugin) by the Job DSL when the platform build job is created or regenerated. |
-| `stageAgentLabels` | object | ✅ | Map of **stage ID** → label template. Keys must match stage IDs from `scripts/stages/pipeline-stages.json` (e.g. `"020-build"`, `"130-smoke-tests"`). `{os}` and `{arch}` placeholders are resolved at build runtime to `sw.os.*` / `hw.arch.*` values. The special key `__any__` sets the fallback label for any stage not explicitly listed; also used for launch-pipeline worker stages that require `python3`; defaults to `ci.role.worker` if absent. |
+| `stageAgentLabels` | object | ✅ | Map of **stage ID** → label template. Keys must match stage IDs from `scripts/stages/pipeline-stages.json` (e.g. `"020-build"`, `"130-smoke-tests"`). `{os}` and `{arch}` placeholders are resolved at build runtime to `sw.os.*` / `hw.arch.*` values. `{additionalNodeLabels}` is replaced with the platform's `additionalNodeLabels` (from `jdkNN_pipeline_config.json`); when the platform has none, the placeholder and its adjacent `&&` are removed. Only stages whose template contains `{additionalNodeLabels}` receive those labels. The special key `__any__` sets the fallback label for any stage not explicitly listed; also used for launch-pipeline worker stages that require `python3`; defaults to `ci.role.worker` if absent. |
 | `deployments` | array | ☑️ | List of deployment descriptors. Each deployment gets its own Jenkins folder with independent jobs, triggers, and security. When absent the seed job creates a single set of jobs directly under `pipelineBaseFolder`. |
 | `deployments[].name` | string | ✅ | Logical name for the deployment (e.g. `"release"`, `"beta"`). Used in job descriptions and trigger parameter values. |
 | `deployments[].folder` | string | ✅ | Subfolder name created under `pipelineBaseFolder` (e.g. `"release"` → `pipelineBaseFolder/release/`). |
@@ -251,15 +297,14 @@ Per-version platform build matrix. One file per JDK version, named `jdk8_pipelin
       "dockerImage": "adoptopenjdk/centos7_build_image",
       "dockerArgs": "--platform linux/amd64",
       "podmanArgs": "",
-      "dockerFile": { "openj9": "pipelines/build/dockerFiles/cuda.dockerfile" },
+      "dockerFile": "pipelines/build/dockerFiles/cuda.dockerfile",
       "dockerRegistry": "https://adoptium.azurecr.io",
       "dockerCredential": "bbb9fa70-a1de-4853-b564-5f02193329ac",
       "crossCompile": "aarch64",
       "additionalNodeLabels": "sw.os.centos.7",
-      "additionalTestLabels": { "temurin": "!sw.tool.glibc.2_12" },
       "cleanWorkspaceAfterBuild": true,
-      "configureArgs": { "temurin": "--enable-dtrace" },
-      "buildArgs": { "temurin": "--create-jre-image" }
+      "configureArgs": "--enable-dtrace",
+      "buildArgs": "--create-jre-image"
     }
   }
 }
@@ -277,11 +322,10 @@ Per-version platform build matrix. One file per JDK version, named `jdk8_pipelin
 Each key in `buildConfigurations` is a platform name (e.g. `"x86-64_linux"`) whose value is a platform
 configuration object with the following fields.
 
-#### Polymorphic fields
+#### Flat values
 
-Several fields accept either a plain **string** (applied to all variants) or an **object** whose keys
-are variant names (`"temurin"`, `"openj9"`, `"hotspot"`, `"dragonwell"`, etc.) with per-variant string
-values. This is noted in the Type column as `string | variant-object`.
+Each vendor has its own configuration repository, so every field is a plain value for a single variant.
+Variant-keyed objects are not supported — see [Flat values (single variant)](#flat-values-single-variant).
 
 #### Required fields
 
@@ -294,44 +338,34 @@ values. This is noted in the Type column as `string | variant-object`.
 
 | Field | Type | Description |
 |---|---|---|
-| `dockerImage` | `string \| variant-object` | Docker image used for the build. When a variant-object, each variant key maps to a different image. Omit for bare-metal builds |
+| `dockerImage` | string | Docker image used for the build. Omit for bare-metal builds |
 | `dockerArgs` | string | Extra arguments passed to `docker run`, e.g. `"--platform linux/arm/v7"` |
 | `podmanArgs` | string | Extra arguments passed to `podman run` when Podman is used instead of Docker |
-| `dockerFile` | variant-object | Per-variant path to a custom Dockerfile, relative to the build repository root. Only present when a non-default image build is required |
+| `dockerFile` | string | Path to a custom Dockerfile, relative to the build repository root. Only present when a non-default image build is required |
 | `dockerRegistry` | string | Registry URL used to pull the `dockerImage`, e.g. `"<https://adoptium.azurecr.io>"` |
 | `dockerCredential` | string | Jenkins credentials ID used to authenticate with `dockerRegistry` |
 | `crossCompile` | string | Host architecture used as the cross-compilation toolchain host. E.g. `"aarch64"` when building arm32, `"x64"` when cross-compiling aarch64 Windows, `"qemustatic"` for RISC-V via QEMU |
-| `additionalNodeLabels` | `string \| variant-object` | Extra Jenkins node label expression ANDed onto the base agent selector. Values **must** use the `sw.*` / `hw.*` / `ci.*` label schema (e.g. `sw.tool.xcode15.0.1`, `sw.os.windows.2022&&sw.tool.vs2022`). String applies to all variants; variant-object allows per-variant labels. See `LABEL_SCHEMA.md` for the full token migration table |
-| `additionalTestLabels` | `string \| variant-object` | Additional AQA test node label constraints. String applies to all variants; variant-object allows per-variant expressions (e.g. exclusions like `"!sw.tool.glibc.2_12"`) |
+| `additionalNodeLabels` | string | Extra Jenkins node label expression added to stage agent labels through the `{additionalNodeLabels}` placeholder in `stageAgentLabels`. Values **must** use the `sw.*` / `hw.*` / `ci.*` label schema (e.g. `sw.tool.xcode.15_0_1`, `sw.os.windows.2022&&sw.tool.vs.2022`). See `LABEL_SCHEMA.md` for the full token migration table |
 | `cleanWorkspaceAfterBuild` | boolean | When `true`, the workspace is wiped after a successful build. Typically set on resource-constrained agents (e.g. AIX). Defaults to `false` when absent |
-| `configureArgs` | `string \| variant-object` | Arguments appended to the OpenJDK `configure` invocation. String applies to all variants; variant-object allows per-variant arguments |
-| `buildArgs` | `string \| variant-object` | Arguments passed to the temurin-build `makejdk-any-platform.sh` script. String applies to all variants; variant-object allows per-variant arguments |
+| `configureArgs` | string | Arguments appended to the OpenJDK `configure` invocation |
+| `buildArgs` | string | Arguments passed to the temurin-build `makejdk-any-platform.sh` script |
 
 ---
 
-## Polymorphic field detail
+## Flat values (single variant)
 
-Many fields in `buildConfigurations` entries accept either a plain string or a variant-keyed object.
-The pipeline resolves the effective value by looking up the active variant key; if not found it falls
-back to the plain string form.
-
-**String form** — applies to all variants:
+Each vendor has its own configuration repository, so `buildConfigurations` entries hold the values for
+exactly one variant, as plain `"property": value` pairs:
 
 ```json
 "configureArgs": "--enable-dtrace"
 ```
 
-**Variant-object form** — per-variant values:
-
-```json
-"configureArgs": {
-  "temurin": "--enable-dtrace",
-  "openj9":  "--enable-dtrace --with-jvm-variants=openj9"
-}
-```
-
-Fields that support both forms: `dockerImage`, `additionalNodeLabels`, `additionalTestLabels`,
-`configureArgs`, `buildArgs`, `dockerFile`.
+Variant-keyed objects such as `{ "temurin": "...", "openj9": "..." }` are **not supported**.
+`load-pipeline-config-json.py` exits with an error if `buildArgs`, `configureArgs`, `dockerImage`,
+`dockerFile` or `additionalNodeLabels` is an object.  To convert legacy Groovy configs, run
+`tools/migrate-groovy-pipeline-configs.py --variant <variant>`, which keeps the chosen variant's
+value (falling back to a `"default"` entry) and drops properties that have no value for it.
 
 ---
 
