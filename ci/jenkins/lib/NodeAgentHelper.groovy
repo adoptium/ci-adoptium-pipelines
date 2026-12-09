@@ -240,7 +240,7 @@ void runInPodmanContainer(String image, String extraArgs, Closure body) {
                          --ulimit nofile=1048576:1048576 \\
                          --pids-limit -1 \\
                          ${extraArgs} \\
-                         -v '${hostHome}:${hostHome}:rw,z' \\
+                         -v '${hostHome}:${hostHome}:rw' \\
                          -v '${ws}:${ws}:rw,z' \\
                          -v '${ws}@tmp:${ws}@tmp:rw,z' \\
                          '${image}' \\
