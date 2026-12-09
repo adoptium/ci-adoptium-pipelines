@@ -497,8 +497,15 @@ private int _dispatch(Map found, Map config) {
     // calls cleanWs() which wipes and recreates the workspace after the
     // container starts; these mkdir calls run as the host Jenkins agent user
     // so the container (which owns those paths via the bind-mount) can enter them.
+    //
+    // cleanWs() uses deferred wipeout: it moves the old workspace to a temp
+    // location and creates a fresh empty directory.  Jenkins workspace-cleanup
+    // may create that directory with mode 700 (no group/other execute bit).
+    // The container's bind-mount sees the same directory, so the container
+    // process cannot traverse into it even though it runs as the same uid.
+    // chmod u+rX ensures the owner can always read and search the workspace.
     if (containerId) {
-        sh "mkdir -p '${containerWs}'"
+        sh "mkdir -p '${containerWs}' && chmod -R u+rX '${containerWs}'"
     }
     if (env.TARGET_DIR) {
         sh "mkdir -p '${env.TARGET_DIR}'"
@@ -510,9 +517,6 @@ private int _dispatch(Map found, Map config) {
             case 'sh':
                 if (containerId) {
                     String eFlags = containerEnvFlags()
-                    // Diagnostic: show who we are and what permissions the script has
-                    sh(script: "${runtime} exec -w '${containerWs}' '${containerId}' id || true", returnStatus: true)
-                    sh(script: "${runtime} exec -w '${containerWs}' '${containerId}' ls -la '${found.path}' || true", returnStatus: true)
                     exitCode = sh(script: "${runtime} exec ${eFlags} -w '${containerWs}' '${containerId}' bash '${found.path}'", returnStatus: true)
                 } else {
                     exitCode = sh(script: "bash ${found.path}", returnStatus: true)
