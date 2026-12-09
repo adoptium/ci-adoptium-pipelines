@@ -325,18 +325,11 @@ pipeline {
             steps {
                 script {
                     ensureLibsLoaded(BUILD)
-                    // Pass initializeStage as the setup closure so cleanWs()+checkout
-                    // runs before the container starts.  This ensures the workspace
-                    // inode is stable when the bind-mount is established — rootless
-                    // Podman pins the bind-mount to the inode at container-start time,
-                    // so a post-start cleanWs() would leave the container seeing an
-                    // empty stale directory.
-                    Map buildConfig = null
-                    nodeAgentHelper.withBuildAgent({
-                        buildConfig = pipelineHelper.initializeStage(BUILD, [INITIALIZE])
-                    }) {
+                    nodeAgentHelper.withBuildAgent {
                         pipelineHelper.executeStageWithTracking(BUILD) {
-                            int buildExitCode = stageRunner.run(BUILD, buildConfig)
+                            Map config = pipelineHelper.initializeStage(BUILD, [INITIALIZE])
+
+                            int buildExitCode = stageRunner.run(BUILD, config)
                             if (buildExitCode != 0) {
                                 error("Build failed with exit code: ${buildExitCode}")
                             }
