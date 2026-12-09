@@ -117,6 +117,20 @@ String containerEnvFlags() {
         .findAll { String name -> name }
     vars = vars + stageParamNames
 
+    // Forward node-level boot JDK locations (set in the Jenkins node config, e.g.
+    // JDK10_BOOT_DIR=/usr/lib/jvm/jdk-10) so the build finds them instead of
+    // downloading a boot JDK.  CONFIG_JAVA_TO_BUILD is the openjdk repo name
+    // (jdk11u, jdk8u, jdk), not a version, so extract the digits.  For jdk<N>[u]
+    // the build may need JDK<N-1>_BOOT_DIR and JDK<N>_BOOT_DIR.  For the "jdk"
+    // head repo the version is unknown, so the versioned vars are skipped.
+    // Vars that are unset are filtered out below.
+    String javaVersionDigits = (env.getProperty('CONFIG_JAVA_TO_BUILD') ?: '').replaceAll(/[^0-9]/, '')
+    if (javaVersionDigits.isInteger()) {
+        int javaVersion = javaVersionDigits.toInteger()
+        vars = vars + ["JDK${javaVersion - 1}_BOOT_DIR".toString(), "JDK${javaVersion}_BOOT_DIR".toString()]
+    }
+    vars = vars + ['JDK_BOOT_DIR', 'JAVA_HOME']
+
     // Forward credential env vars injected by CredentialHelper.withStageCredentials()
     // via withCredentials().  STAGE_CREDENTIAL_ENV_VARS is set to the injected var
     // *names* before withCredentials() is entered, and cleared in finally afterward,
