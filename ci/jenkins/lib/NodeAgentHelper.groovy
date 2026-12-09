@@ -143,15 +143,29 @@ boolean isUnqualifiedImageName(String image) {
  *   - BUILD_CONTAINER_ID / BUILD_CONTAINER_WORKSPACE are set in the environment
  *     so StageScriptRunner can dispatch scripts via `docker exec`.
  *
+ *   - setup closure: runs after the node is allocated but before the container
+ *     starts.  Use this for initializeStage() (cleanWs + checkout) so the
+ *     workspace inode is stable before the bind-mount is established.
+ *     If null, skipped.
+ *
  * Must be called from within a node() block.
  */
-void runInDockerContainer(String image, String extraArgs, Closure body) {
+void runInDockerContainer(String image, String extraArgs, Closure setup, Closure body) {
     String ws          = env.WORKSPACE
     String hostHome    = sh(script: 'echo $HOME', returnStdout: true).trim()
     String hostUid     = sh(script: 'id -u', returnStdout: true).trim()
     String hostGid     = sh(script: 'id -g', returnStdout: true).trim()
     String hostUidGid  = "${hostUid}:${hostGid}"
     String containerId = ''
+
+    // Run setup (e.g. initializeStage with cleanWs+checkout) before the
+    // container starts so the workspace inode is stable at bind-mount time.
+    if (setup) { setup() }
+
+    // Re-read WORKSPACE after setup: cleanWs() recreates the workspace dir
+    // and env.WORKSPACE is re-set by Jenkins after the cleanup.
+    ws = env.WORKSPACE
+
     try {
         if (isLocalImage(image)) {
             echo "Using local image (docker), skipping pull: ${image}"
@@ -215,14 +229,33 @@ void runInDockerContainer(String image, String extraArgs, Closure body) {
  *     registry.
  *
  * Must be called from within a node() block.
+ *
+ *   - setup closure: runs after the node is allocated but before the container
+ *     starts.  Use this for initializeStage() (cleanWs + checkout) so the
+ *     workspace inode is stable before the bind-mount is established.
+ *     If null, skipped.
+ *
+ * Must be called from within a node() block.
  */
-void runInPodmanContainer(String image, String extraArgs, Closure body) {
+void runInPodmanContainer(String image, String extraArgs, Closure setup, Closure body) {
     String ws          = env.WORKSPACE
     String hostHome    = sh(script: 'echo $HOME', returnStdout: true).trim()
     String hostUid     = sh(script: 'id -u', returnStdout: true).trim()
     String hostGid     = sh(script: 'id -g', returnStdout: true).trim()
     String hostUidGid  = "${hostUid}:${hostGid}"
     String containerId = ''
+
+    // Run setup (e.g. initializeStage with cleanWs+checkout) before the
+    // container starts so the workspace inode is stable at bind-mount time.
+    // Rootless Podman pins the bind-mount to the directory inode at container
+    // start; if cleanWs() replaces the inode afterward the container sees an
+    // empty stale directory, not the freshly-checked-out workspace.
+    if (setup) { setup() }
+
+    // Re-read WORKSPACE after setup: cleanWs() recreates the workspace dir
+    // and env.WORKSPACE may be re-set by Jenkins after the cleanup.
+    ws = env.WORKSPACE
+
     try {
         if (isLocalImage(image)) {
             echo "Using local image (podman), skipping pull: ${image}"
@@ -272,20 +305,29 @@ void runInPodmanContainer(String image, String extraArgs, Closure body) {
  *
  * With CONFIG_DOCKER_IMAGE set:
  *   1. Allocates a node by CONFIG_NODE_LABEL.
- *   2. Detects the container runtime (Docker or Podman).
- *   3. Performs registry login if CONFIG_DOCKER_REGISTRY + CONFIG_DOCKER_CREDENTIAL are set.
- *   4. Starts the container via runInDockerContainer or runInPodmanContainer.
+ *   2. Runs the setup closure (if provided) before starting the container.
+ *      Pass initializeStage() here so cleanWs()+checkout runs before the
+ *      bind-mount is established — this ensures the container sees the correct
+ *      workspace inode, not a stale one replaced by deferred wipeout.
+ *   3. Detects the container runtime (Docker or Podman).
+ *   4. Performs registry login if CONFIG_DOCKER_REGISTRY + CONFIG_DOCKER_CREDENTIAL are set.
+ *   5. Starts the container via runInDockerContainer or runInPodmanContainer.
  *      Both use the scripted approach — see the module-level comment.
  *
  * Without CONFIG_DOCKER_IMAGE:
- *   Allocates a node by CONFIG_NODE_LABEL and runs body directly.
+ *   Allocates a node by CONFIG_NODE_LABEL, runs setup (if provided), then body.
+ *
+ * @param setup  Optional closure to run before the container starts (e.g. initializeStage).
+ *               Pass null to skip.
+ * @param body   The main closure to run inside the container (or on the bare node).
  */
-void withBuildAgent(Closure body) {
+void withBuildAgent(Closure setup = null, Closure body) {
     String nodeLabel = env.CONFIG_NODE_LABEL?.trim() ?: 'worker'
     String image     = env.CONFIG_DOCKER_IMAGE?.trim()
 
     node(nodeLabel) {
         if (!image) {
+            if (setup) { setup() }
             body()
             return
         }
@@ -319,9 +361,9 @@ void withBuildAgent(Closure body) {
         }
 
         if (podman) {
-            runInPodmanContainer(image, extraArgs, body)
+            runInPodmanContainer(image, extraArgs, setup, body)
         } else {
-            runInDockerContainer(image, extraArgs, body)
+            runInDockerContainer(image, extraArgs, setup, body)
         }
     }
 }

@@ -493,22 +493,12 @@ private int _dispatch(Map found, Map config) {
     String containerWs = env.BUILD_CONTAINER_WORKSPACE?.trim()
     String runtime     = env.BUILD_CONTAINER_RUNTIME?.trim() ?: 'docker'
 
-    // Ensure workspace and TARGET_DIR exist on the host.  initializeStage()
-    // calls cleanWs() which wipes and recreates the workspace after the
-    // container starts; these mkdir calls run as the host Jenkins agent user
-    // so the container (which owns those paths via the bind-mount) can enter them.
-    //
-    // cleanWs() uses deferred wipeout: it moves the old workspace to a temp
-    // location and creates a fresh empty directory.  Jenkins workspace-cleanup
-    // may create that directory with mode 700 (no group/other execute bit).
-    // The container's bind-mount sees the same directory, so the container
-    // process cannot traverse into it even though it runs as the same uid.
-    // chmod u+rX ensures the owner can always read and search the workspace.
+    // Ensure workspace and TARGET_DIR exist on the host before dispatching
+    // into the container.  initializeStage() now runs as the withBuildAgent
+    // setup closure (before the container starts), so the workspace is already
+    // populated; mkdir -p is a safety net for restartability.
     if (containerId) {
-        sh "mkdir -p '${containerWs}' && chmod -R u+rX '${containerWs}'"
-        // Verify what the container actually sees after chmod
-        sh "${runtime} exec -w '${containerWs}' '${containerId}' ls -la"
-        sh "${runtime} exec -w '${containerWs}' '${containerId}' ls -la scripts/stages/"
+        sh "mkdir -p '${containerWs}'"
     }
     if (env.TARGET_DIR) {
         sh "mkdir -p '${env.TARGET_DIR}'"
