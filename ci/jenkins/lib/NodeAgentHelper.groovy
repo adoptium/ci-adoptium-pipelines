@@ -237,7 +237,6 @@ void runInPodmanContainer(String image, String extraArgs, Closure body) {
                          --init \\
                          --userns keep-id:uid=${hostUid},gid=${hostGid} \\
                          -u '${hostUidGid}' \\
-                         --ulimit nofile=1048576:1048576 \\
                          --pids-limit -1 \\
                          ${extraArgs} \\
                          -v '${hostHome}:${hostHome}:rw' \\
