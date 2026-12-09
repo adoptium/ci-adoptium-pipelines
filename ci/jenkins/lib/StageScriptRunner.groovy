@@ -506,6 +506,9 @@ private int _dispatch(Map found, Map config) {
     // chmod u+rX ensures the owner can always read and search the workspace.
     if (containerId) {
         sh "mkdir -p '${containerWs}' && chmod -R u+rX '${containerWs}'"
+        // Verify what the container actually sees after chmod
+        sh "${runtime} exec -w '${containerWs}' '${containerId}' ls -la"
+        sh "${runtime} exec -w '${containerWs}' '${containerId}' ls -la scripts/stages/"
     }
     if (env.TARGET_DIR) {
         sh "mkdir -p '${env.TARGET_DIR}'"
