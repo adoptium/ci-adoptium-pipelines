@@ -510,6 +510,9 @@ private int _dispatch(Map found, Map config) {
             case 'sh':
                 if (containerId) {
                     String eFlags = containerEnvFlags()
+                    // Diagnostic: show who we are and what permissions the script has
+                    sh(script: "${runtime} exec -w '${containerWs}' '${containerId}' id || true", returnStatus: true)
+                    sh(script: "${runtime} exec -w '${containerWs}' '${containerId}' ls -la '${found.path}' || true", returnStatus: true)
                     exitCode = sh(script: "${runtime} exec ${eFlags} -w '${containerWs}' '${containerId}' bash '${found.path}'", returnStatus: true)
                 } else {
                     exitCode = sh(script: "bash ${found.path}", returnStatus: true)
