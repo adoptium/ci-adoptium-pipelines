@@ -149,12 +149,15 @@ boolean isUnqualifiedImageName(String image) {
  *
  * Must be called from within a node() block.
  */
-void runInDockerContainer(String image, String extraArgs, Closure body) {
+void runInDockerContainer(String image, String extraArgs, Closure setup, Closure body) {
     String ws          = env.WORKSPACE
+    String hostHome    = sh(script: 'echo $HOME', returnStdout: true).trim()
     String hostUid     = sh(script: 'id -u', returnStdout: true).trim()
     String hostGid     = sh(script: 'id -g', returnStdout: true).trim()
     String hostUidGid  = "${hostUid}:${hostGid}"
     String containerId = ''
+    if (setup) { setup() }
+    ws = env.WORKSPACE
     try {
         if (isLocalImage(image)) {
             echo "Using local image (docker), skipping pull: ${image}"
@@ -171,6 +174,7 @@ void runInDockerContainer(String image, String extraArgs, Closure body) {
                          --ulimit nofile=1048576:1048576 \\
                          --pids-limit -1 \\
                          ${extraArgs} \\
+                         -v '${hostHome}:${hostHome}:rw' \\
                          -v '${ws}:${ws}:rw' \\
                          -v '${ws}@tmp:${ws}@tmp:rw' \\
                          '${image}' \\
@@ -218,12 +222,15 @@ void runInDockerContainer(String image, String extraArgs, Closure body) {
  *
  * Must be called from within a node() block.
  */
-void runInPodmanContainer(String image, String extraArgs, Closure body) {
+void runInPodmanContainer(String image, String extraArgs, Closure setup, Closure body) {
     String ws          = env.WORKSPACE
+    String hostHome    = sh(script: 'echo $HOME', returnStdout: true).trim()
     String hostUid     = sh(script: 'id -u', returnStdout: true).trim()
     String hostGid     = sh(script: 'id -g', returnStdout: true).trim()
     String hostUidGid  = "${hostUid}:${hostGid}"
     String containerId = ''
+    if (setup) { setup() }
+    ws = env.WORKSPACE
     try {
         if (isLocalImage(image)) {
             echo "Using local image (podman), skipping pull: ${image}"
@@ -233,13 +240,12 @@ void runInPodmanContainer(String image, String extraArgs, Closure body) {
         }
 
         echo "Starting Podman container: ${image} as user ${hostUidGid}"
-        // Mount only the workspace and @tmp paths (matching the legacy pipeline pattern).
-        // The home bind-mount is intentionally omitted: on rootless Podman with
-        // --userns keep-id, mounting the parent home dir AND the workspace subdir
-        // causes the workspace-specific mount to be shadowed/inaccessible inside
-        // the container even though uid/gid match.
-        // The :z SELinux relabel flag is required: without it, SELinux denies the
-        // container read access to workspace files on RHEL 8 (enforcing mode).
+        // The home dir mount provides traversal of the full /home/jenkins path
+        // (without it, -w and paths under /home/jenkins fail inside the container).
+        // The workspace-specific :rw,z mounts apply the SELinux shared label needed
+        // on RHEL 8 enforcing mode.  initializeStage (cleanWs + checkout) must run
+        // before podman run so files exist at :z relabel time — files created after
+        // the container starts won't have the container label and will be denied.
         containerId = sh(
             script: """podman run -d --rm \\
                          --init \\
@@ -247,6 +253,7 @@ void runInPodmanContainer(String image, String extraArgs, Closure body) {
                          -u '${hostUidGid}' \\
                          --pids-limit -1 \\
                          ${extraArgs} \\
+                         -v '${hostHome}:${hostHome}:rw' \\
                          -v '${ws}:${ws}:rw,z' \\
                          -v '${ws}@tmp:${ws}@tmp:rw,z' \\
                          '${image}' \\
@@ -279,20 +286,27 @@ void runInPodmanContainer(String image, String extraArgs, Closure body) {
  *
  * With CONFIG_DOCKER_IMAGE set:
  *   1. Allocates a node by CONFIG_NODE_LABEL.
- *   2. Detects the container runtime (Docker or Podman).
- *   3. Performs registry login if CONFIG_DOCKER_REGISTRY + CONFIG_DOCKER_CREDENTIAL are set.
- *   4. Starts the container via runInDockerContainer or runInPodmanContainer.
- *      Both use the scripted approach — see the module-level comment.
+ *   2. Runs the optional setup closure before starting the container.
+ *      Pass initializeStage() here so cleanWs()+checkout runs first — required
+ *      on Podman+SELinux nodes where :z relabels files at bind-mount time and
+ *      files created after the container starts won't have the container label.
+ *   3. Detects the container runtime (Docker or Podman).
+ *   4. Performs registry login if CONFIG_DOCKER_REGISTRY + CONFIG_DOCKER_CREDENTIAL are set.
+ *   5. Starts the container via runInDockerContainer or runInPodmanContainer.
  *
  * Without CONFIG_DOCKER_IMAGE:
- *   Allocates a node by CONFIG_NODE_LABEL and runs body directly.
+ *   Allocates a node, runs setup (if any), then body directly.
+ *
+ * @param setup  Optional closure to run before the container starts. Pass null to skip.
+ * @param body   Closure to run inside the container (or on the bare node).
  */
-void withBuildAgent(Closure body) {
+void withBuildAgent(Closure setup = null, Closure body) {
     String nodeLabel = env.CONFIG_NODE_LABEL?.trim() ?: 'worker'
     String image     = env.CONFIG_DOCKER_IMAGE?.trim()
 
     node(nodeLabel) {
         if (!image) {
+            if (setup) { setup() }
             body()
             return
         }
@@ -326,9 +340,9 @@ void withBuildAgent(Closure body) {
         }
 
         if (podman) {
-            runInPodmanContainer(image, extraArgs, body)
+            runInPodmanContainer(image, extraArgs, setup, body)
         } else {
-            runInDockerContainer(image, extraArgs, body)
+            runInDockerContainer(image, extraArgs, setup, body)
         }
     }
 }

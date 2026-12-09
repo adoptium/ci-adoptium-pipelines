@@ -325,11 +325,18 @@ pipeline {
             steps {
                 script {
                     ensureLibsLoaded(BUILD)
-                    nodeAgentHelper.withBuildAgent {
+                    // initializeStage (cleanWs + checkout) runs as the setup closure,
+                    // before the container starts.  On Podman + SELinux (RHEL 8), the
+                    // workspace bind-mount uses :z to apply the container SELinux label.
+                    // Files must exist at podman-run time to be relabeled — any file
+                    // created after the container starts gets the wrong label and is
+                    // denied by SELinux inside the container.
+                    Map buildConfig = null
+                    nodeAgentHelper.withBuildAgent({
+                        buildConfig = pipelineHelper.initializeStage(BUILD, [INITIALIZE])
+                    }) {
                         pipelineHelper.executeStageWithTracking(BUILD) {
-                            Map config = pipelineHelper.initializeStage(BUILD, [INITIALIZE])
-
-                            int buildExitCode = stageRunner.run(BUILD, config)
+                            int buildExitCode = stageRunner.run(BUILD, buildConfig)
                             if (buildExitCode != 0) {
                                 error("Build failed with exit code: ${buildExitCode}")
                             }
