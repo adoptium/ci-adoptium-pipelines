@@ -29,6 +29,7 @@ _LIB_PATH = (
     / "load-jenkins-json-config.py"
 )
 _spec = importlib.util.spec_from_file_location("load_jenkins_json_config", _LIB_PATH)
+assert _spec is not None and _spec.loader is not None
 mod = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(mod)
 

@@ -313,7 +313,7 @@ error: the following arguments are required: --variant
 
 `--variant` is mandatory. Pass the variant this configuration repository builds, e.g. `--variant temurin`.
 
-### "Variant-keyed map" error at pipeline run time
+### "Variant-keyed map" error at pipeline runtime
 
 ```text
 ERROR: Property 'buildArgs' for platform 'x86-64_linux' is a variant-keyed map (temurin, hotspot) ...
