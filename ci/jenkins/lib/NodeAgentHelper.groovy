@@ -240,8 +240,8 @@ void runInPodmanContainer(String image, String extraArgs, Closure body) {
                          --pids-limit -1 \\
                          ${extraArgs} \\
                          -v '${hostHome}:${hostHome}:rw' \\
-                         -v '${ws}:${ws}:rw,z' \\
-                         -v '${ws}@tmp:${ws}@tmp:rw,z' \\
+                         -v '${ws}:${ws}:rw' \\
+                         -v '${ws}@tmp:${ws}@tmp:rw' \\
                          '${image}' \\
                          sleep infinity""",
             returnStdout: true
