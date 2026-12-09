@@ -55,6 +55,11 @@ Shared Groovy helpers loaded with `load()` at the start of each stage. These are
   1. No-op (stage skipped)
 - `.groovy` scripts receive the `config` map as their `call()` argument; `.sh` and `.py` scripts receive config via environment variables
 
+#### NodeAgentHelper.groovy
+
+- `withBuildAgent(body)` — dynamically allocates an agent node and, when `CONFIG_DOCKER_IMAGE` is configured, starts a scripted container (Docker or Podman) and sets `BUILD_CONTAINER_ID` for `StageScriptRunner`
+- Injects `-u <hostUid>:<hostGid>` (Docker) and `--userns keep-id:uid=<hostUid>,gid=<hostGid> -u <hostUid>:<hostGid>` (Podman) to execute build processes as the unprivileged host Jenkins agent user and maintain clean workspace file ownership
+
 ### job-dsl/
 
 Job DSL scripts that create and maintain all Jenkins jobs from code — no manual job configuration required.

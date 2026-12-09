@@ -339,8 +339,8 @@ Variant-keyed objects are not supported — see [Flat values (single variant)](#
 | Field | Type | Description |
 |---|---|---|
 | `dockerImage` | string | Docker image used for the build. Omit for bare-metal builds |
-| `dockerArgs` | string | Extra arguments passed to `docker run`, e.g. `"--platform linux/arm/v7"` |
-| `podmanArgs` | string | Extra arguments passed to `podman run` when Podman is used instead of Docker |
+| `dockerArgs` | string | Extra arguments passed to `docker run`, e.g. `"--platform linux/arm/v7"`. User/UID flags (`-u`) are injected automatically |
+| `podmanArgs` | string | Extra arguments passed to `podman run` when Podman is used instead of Docker. User mapping (`--userns keep-id` and `-u`) is injected automatically |
 | `dockerFile` | string | Path to a custom Dockerfile, relative to the build repository root. Only present when a non-default image build is required |
 | `dockerRegistry` | string | Registry URL used to pull the `dockerImage`, e.g. `"<https://adoptium.azurecr.io>"` |
 | `dockerCredential` | string | Jenkins credentials ID used to authenticate with `dockerRegistry` |

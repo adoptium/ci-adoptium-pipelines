@@ -24,37 +24,32 @@ limitations under the License.
  * WHY WE USE A SCRIPTED CONTAINER APPROACH (not docker.image().inside())
  * =========================================================================
  *
- * The standard Jenkins Docker plugin (docker.image().inside()) has two
- * hard-coded behaviours that break builds when the host Jenkins agent user uid
- * does not match the uid baked into the build image.  The Adoptium build images
- * have their jenkins user at uid=1000, which matches many Adoptium nodes — but
- * not all.  Any vendor deploying infrastructure with a different uid (e.g. 1001,
- * 1002, or any site-assigned uid) will hit these failures:
+ * The standard Jenkins Docker plugin (docker.image().inside()) has hard-coded
+ * behaviours that break builds across various node environments:
  *
- *   1. It always injects -u <hostUid>:<hostGid> into docker/podman run.
- *      When the host uid differs from the image's jenkins user (uid=1000),
- *      the container process cannot access tools compiled into the image under
- *      /usr/local (owned by uid=1000 mode=750).  The image's /home/jenkins is
- *      also mode=700 owned by uid=1000, so a different uid cannot traverse into
- *      the workspace path at all (crun: chdir permission denied).
- *
- *   2. It always injects -t (allocate pseudo-TTY).  On rootless Podman
+ *   1. It always injects -t (allocate pseudo-TTY).  On rootless Podman
  *      there is no daemon — the runtime tries to open a TTY directly on
  *      the calling process and hangs indefinitely when the Jenkins agent
  *      has no controlling terminal.  This flag cannot be suppressed via
  *      dockerArgs because Jenkins appends its own flags after ours.
  *
- * Our solution: call the container runtime directly via sh() so we have
- * full control of every flag.  The container runs as the image's native
- * uid (1000) which has access to all image-installed tools.  Workspace
- * access for uid 1000 is granted by bind-mounting the host's home directory
- * over the image's /home/jenkins (replacing the mode-700 image copy with
- * the host's copy, which is traversable).
+ *   2. It offers no control over runtime-specific flags like Podman's
+ *      --userns keep-id mapping.
  *
- * This approach works identically for Docker and Podman.  The only
- * Podman-specific addition is --userns keep-id, which maps the host uid
- * into the container's user namespace so the workspace bind-mount appears
- * with the correct ownership inside the container.
+ * Our solution: call the container runtime directly via sh() so we have
+ * full control of every flag:
+ *
+ *   - Docker: runs with -u <hostUid>:<hostGid> so container processes execute
+ *     as the unprivileged host Jenkins user, ensuring files created in the
+ *     workspace are owned by the host agent user and workspace cleanup
+ *     (cleanWs) succeeds without permission errors.
+ *
+ *   - Podman: runs with --userns keep-id:uid=<hostUid>,gid=<hostGid> and
+ *     -u <hostUid>:<hostGid> so the host user is mapped 1:1 into the container's
+ *     user namespace and processes execute as that non-root user.
+ *
+ *   - Host home bind-mount: the host's $HOME is mounted into the container so
+ *     the workspace tree under /home/jenkins/workspace is traversable.
  *
  * =========================================================================
  *
@@ -135,13 +130,12 @@ boolean isUnqualifiedImageName(String image) {
  *
  * See the module-level comment for the full rationale.  Key points:
  *
- *   - No -u flag: the container runs as the image's native user (uid=1000),
- *     which has access to all image-installed tools under /usr/local.
+ *   - -u flag: the container runs as the host user (uid:gid), ensuring files
+ *     created in bind mounts are owned by the Jenkins agent user.
  *
- *   - Host home bind-mount: the host's $HOME (/home/jenkins, owned by uid=1001)
- *     is mounted over the image's /home/jenkins (uid=1000 mode=700).  This
- *     makes the workspace path traversable because the workspace lives under
- *     /home/jenkins/workspace and uid=1000 can now enter that directory tree.
+ *   - Host home bind-mount: the host's $HOME (/home/jenkins) is mounted into
+ *     the container so the workspace path under /home/jenkins/workspace is
+ *     traversable.
  *
  *   - Workspace bind-mount: the Jenkins workspace is mounted at the same
  *     absolute path inside the container so stage scripts see identical paths.
@@ -154,6 +148,9 @@ boolean isUnqualifiedImageName(String image) {
 void runInDockerContainer(String image, String extraArgs, Closure body) {
     String ws          = env.WORKSPACE
     String hostHome    = sh(script: 'echo $HOME', returnStdout: true).trim()
+    String hostUid     = sh(script: 'id -u', returnStdout: true).trim()
+    String hostGid     = sh(script: 'id -g', returnStdout: true).trim()
+    String hostUidGid  = "${hostUid}:${hostGid}"
     String containerId = ''
     try {
         if (isLocalImage(image)) {
@@ -163,10 +160,11 @@ void runInDockerContainer(String image, String extraArgs, Closure body) {
             sh "docker pull '${image}'"
         }
 
-        echo "Starting Docker container: ${image}"
+        echo "Starting Docker container: ${image} as user ${hostUidGid}"
         containerId = sh(
             script: """docker run -d --rm \\
                          --init \\
+                         -u '${hostUidGid}' \\
                          --ulimit nofile=1048576:1048576 \\
                          --pids-limit -1 \\
                          ${extraArgs} \\
@@ -204,13 +202,13 @@ void runInDockerContainer(String image, String extraArgs, Closure body) {
  * See the module-level comment for the full rationale.  Podman-specific
  * additions on top of the Docker approach:
  *
- *   - --userns keep-id: rootless Podman uses subuid/subgid mappings by
- *     default, which maps the host Jenkins uid (1001) to a high unmapped
- *     uid inside the container's user namespace.  The workspace bind-mount
- *     then appears unowned and crun refuses to enter it.  --userns keep-id
- *     maps the calling process uid (1001) to the same uid inside the
- *     container's user namespace, so bind-mounted paths appear with their
- *     real host ownership.
+ *   - --userns keep-id:uid=<hostUid>,gid=<hostGid>: rootless Podman uses
+ *     subuid/subgid mappings by default.  keep-id maps the calling process
+ *     uid/gid to the same uid/gid inside the container's user namespace,
+ *     so bind-mounted paths appear with their real host ownership.
+ *
+ *   - -u <hostUid>:<hostGid>: ensures the container process runs as the
+ *     calling host user identity.
  *
  *   - Unqualified image names are prefixed with "docker.io/" because Podman
  *     requires fully-qualified names without a configured unqualified-search
@@ -221,6 +219,9 @@ void runInDockerContainer(String image, String extraArgs, Closure body) {
 void runInPodmanContainer(String image, String extraArgs, Closure body) {
     String ws          = env.WORKSPACE
     String hostHome    = sh(script: 'echo $HOME', returnStdout: true).trim()
+    String hostUid     = sh(script: 'id -u', returnStdout: true).trim()
+    String hostGid     = sh(script: 'id -g', returnStdout: true).trim()
+    String hostUidGid  = "${hostUid}:${hostGid}"
     String containerId = ''
     try {
         if (isLocalImage(image)) {
@@ -230,11 +231,12 @@ void runInPodmanContainer(String image, String extraArgs, Closure body) {
             sh "podman pull '${image}'"
         }
 
-        echo "Starting Podman container: ${image}"
+        echo "Starting Podman container: ${image} as user ${hostUidGid}"
         containerId = sh(
             script: """podman run -d --rm \\
                          --init \\
-                         --userns keep-id \\
+                         --userns keep-id:uid=${hostUid},gid=${hostGid} \\
+                         -u '${hostUidGid}' \\
                          --ulimit nofile=1048576:1048576 \\
                          --pids-limit -1 \\
                          ${extraArgs} \\
