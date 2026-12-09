@@ -718,11 +718,13 @@ organize_build_outputs() {
 	log_info "Searching for JDK artifacts..."
 	local artifacts_found=0
 
-	while IFS= read -r -d '' artifact; do
+	# Newline-delimited (no -print0): AIX find does not support -print0.
+	# Artifact filenames never contain newlines.
+	while IFS= read -r artifact; do
 		log_info "Found artifact: $(basename "${artifact}")"
 		cp "${artifact}" "${build_output_dir}/"
 		artifacts_found=$((artifacts_found + 1))
-	done < <(find "${target_dir}" -type f \( -name "*.tar.gz" -o -name "*.zip" -o -name "*.json" \) -print0)
+	done < <(find "${target_dir}" -type f \( -name "*.tar.gz" -o -name "*.zip" -o -name "*.json" \) -print)
 
 	if [[ ${artifacts_found} -eq 0 ]]; then
 		log_error "No tar.gz or zip artifacts found in ${target_dir}"
