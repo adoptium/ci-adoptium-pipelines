@@ -137,20 +137,13 @@ main() {
 
 	# Setup reproducible build from SBOM if compare-build is enabled.
 	# This must happen BEFORE cloning temurin-build so it clones into the padded workspace.
-	# Called directly (not in a subshell) so that WORKSPACE, SBOM_EXTRA_BUILD_ARGS and
-	# SBOM_BUILD_REF set inside the function are visible here.
+	# Called directly (not in a subshell) so that WORKSPACE and SBOM_EXTRA_BUILD_ARGS
+	# set inside the function are visible here.
 	if [[ "${compare_build}" == "true" ]]; then
 		SBOM_EXTRA_BUILD_ARGS=""
-		SBOM_BUILD_REF=""
 		setup_reproducible_build_from_sbom "${scm_ref}" "${build_ref}"
 
 		[[ -n "${SBOM_EXTRA_BUILD_ARGS}" ]] && build_args="${build_args:+${build_args} }${SBOM_EXTRA_BUILD_ARGS}"
-
-		if [[ -n "${SBOM_BUILD_REF}" ]]; then
-			build_ref="${SBOM_BUILD_REF}"
-			build_ref_source="sbom"
-			log_info "Build Ref overridden by SBOM: ${build_ref}"
-		fi
 	fi
 
 	# Clone temurin-build repository (after padding so it goes into the right place)
@@ -345,7 +338,7 @@ pad_build_dir_to_same_length() {
 }
 
 # Setup reproducible build from SBOM: path padding + (WEEKLY) build timestamp +
-# temurin-build ref override.
+# temurin-build ref validation.
 #
 # Must be called directly (not inside $()) so that variable assignments survive.
 #
@@ -356,7 +349,6 @@ pad_build_dir_to_same_length() {
 # Sets in caller scope:
 #   WORKSPACE            - updated to the padded path when path padding is applied
 #   SBOM_EXTRA_BUILD_ARGS - "--build-reproducible-date <date>" for WEEKLY builds
-#   SBOM_BUILD_REF       - exact temurin-build commit SHA from the SBOM
 setup_reproducible_build_from_sbom() {
 	local scm_ref=$1
 	local caller_build_ref="${2:-}"
@@ -472,9 +464,8 @@ setup_reproducible_build_from_sbom() {
 		fi
 
 		# --- Temurin Build Ref ---
-		# Extract the exact temurin-build commit used for the original build so we
-		# clone the same code when reproducing.  The SBOM value is a full GitHub
-		# commit URL, e.g.:
+		# Check the temurin-build commit recorded in the SBOM against the caller's build_ref.
+		# The SBOM value is a full GitHub commit URL, e.g.:
 		#   https://github.com/adoptium/temurin-build/commit/<sha>
 		local sbom_build_ref_url
 		sbom_build_ref_url=$(sbom_extract_field "${sbom_file}" "Temurin Build Ref")
@@ -485,8 +476,7 @@ setup_reproducible_build_from_sbom() {
 			# Extract the commit SHA from the trailing path component of the URL
 			local sbom_commit="${sbom_build_ref_url##*/}"
 
-			# If the caller already specified a build_ref, compare its resolved commit
-			# against the SBOM commit and warn if they differ.
+			# Compare caller's build_ref resolved commit against the SBOM commit SHA
 			if [[ -n "${caller_build_ref}" ]]; then
 				log_info "Comparing caller build_ref '${caller_build_ref}' against SBOM commit '${sbom_commit}'"
 				# Resolve the caller_build_ref to a commit SHA via the remote without cloning
@@ -498,22 +488,16 @@ setup_reproducible_build_from_sbom() {
 					local min_len=$((${#caller_commit} < ${#sbom_commit} ? ${#caller_commit} : ${#sbom_commit}))
 					if [[ "${caller_commit:0:${min_len}}" != "${sbom_commit:0:${min_len}}" ]]; then
 						log_warn "Caller build_ref '${caller_build_ref}' resolves to commit '${caller_commit}'"
-						log_warn "  but SBOM Temurin Build Ref is '${sbom_commit}'"
-						log_warn "  SBOM build ref will be used to ensure reproducibility"
+						log_warn "  which differs from SBOM Temurin Build Ref SHA '${sbom_commit}'"
 					else
-						log_info "Caller build_ref '${caller_build_ref}' matches SBOM commit - no override needed"
+						log_info "Caller build_ref '${caller_build_ref}' matches SBOM commit '${sbom_commit}'"
 					fi
 				else
-					log_warn "Could not resolve caller build_ref '${caller_build_ref}' to a commit SHA via remote"
-					log_warn "  SBOM build ref will be used to ensure reproducibility"
+					log_warn "Could not resolve caller build_ref '${caller_build_ref}' to a commit SHA via remote to compare against SBOM commit '${sbom_commit}'"
 				fi
 			fi
-
-			# Set SBOM_BUILD_REF so the caller uses the exact commit when cloning.
-			SBOM_BUILD_REF="${sbom_commit}"
-			log_info "SBOM_BUILD_REF set to: ${SBOM_BUILD_REF}"
 		else
-			log_warn "Temurin Build Ref not found in SBOM - temurin-build will use the caller-supplied or default ref"
+			log_warn "Temurin Build Ref not found in SBOM"
 		fi
 
 		# Clean up SBOM file
