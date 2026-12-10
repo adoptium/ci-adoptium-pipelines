@@ -94,6 +94,15 @@ main() {
 	local jdk_dir
 	jdk_dir=$(extract_jdk "${jdk_artifact}")
 
+	# Build images (e.g. alpine3_build_image) may export LD_LIBRARY_PATH pointing at
+	# a boot JDK (/usr/lib/jvm/jdk25/lib[/server]).  That makes the JDK under test
+	# load the boot JDK's libjvm/libjli, which fails with
+	# "NoSuchFieldError: isStaticMain".  The tests must only use the extracted JDK.
+	if [[ -n "${LD_LIBRARY_PATH:-}" ]]; then
+		log_info "Unsetting LD_LIBRARY_PATH (was: ${LD_LIBRARY_PATH})"
+		unset LD_LIBRARY_PATH
+	fi
+
 	# Run smoke tests
 	local test_result=0
 	run_smoke_tests "${jdk_dir}" || test_result=$?

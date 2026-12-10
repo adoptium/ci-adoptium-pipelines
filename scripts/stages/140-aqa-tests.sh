@@ -151,6 +151,15 @@ main() {
 	export BUILD_LIST="${BUILD_LIST}"
 	export TEST_JDK_HOME="${test_jdk_home}"
 
+	# Build images (e.g. alpine3_build_image) may export LD_LIBRARY_PATH pointing at
+	# a boot JDK (/usr/lib/jvm/jdk25/lib[/server]).  That makes the JDK under test
+	# load the boot JDK's libjvm/libjli, which fails with
+	# "NoSuchFieldError: isStaticMain".  The tests must only use TEST_JDK_HOME.
+	if [[ -n "${LD_LIBRARY_PATH:-}" ]]; then
+		log_info "Unsetting LD_LIBRARY_PATH (was: ${LD_LIBRARY_PATH})"
+		unset LD_LIBRARY_PATH
+	fi
+
 	make compile
 
 	log_section "Running ${TARGET_SUITE}"
