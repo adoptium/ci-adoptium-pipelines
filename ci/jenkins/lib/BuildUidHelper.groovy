@@ -145,19 +145,79 @@ SOLUTION:
 }
 
 /**
- * Extract GROUP_UID from a previous build's parameters using sandbox-safe buildVariables.
+ * Extract GROUP_UID from a previous build via ParametersAction, buildVariables, or description.
  * @param build The build RunWrapper to inspect
  * @return GROUP_UID string if found, null otherwise
  */
 @NonCPS
-String getGroupUidFromBuildParams(def build) {
+String getGroupUidFromBuild(def build) {
     if (build == null) { return null }
+
+    // 1. Try rawBuild ParametersAction if accessible
+    try {
+        def raw = build.rawBuild
+        if (raw != null) {
+            def paramsAction = raw.getAction(hudson.model.ParametersAction.class)
+            def param = paramsAction?.getParameter('GROUP_UID')
+            if (param != null && param.value != null) {
+                String val = param.value.toString().trim()
+                if (val) { return val }
+            }
+        }
+    } catch (Throwable ignored) {}
+
+    // 2. Try buildVariables (freestyle / matrix jobs)
     try {
         String var = build.buildVariables?.get('GROUP_UID')
         if (var?.trim()) {
             return var.trim()
         }
     } catch (Throwable ignored) {}
+
+    // 3. Extract from build description (reliable across pipeline runs and sandbox mode)
+    try {
+        String desc = build.description
+        if (desc) {
+            def matcher = (desc =~ /GROUP_UID:\s*([^|\r\n<]+)/)
+            if (matcher.find()) {
+                String val = matcher.group(1)?.trim()
+                if (val) { return val }
+            }
+        }
+    } catch (Throwable ignored) {}
+
+    return null
+}
+
+/**
+ * Extract BUILD_UID from a previous build via buildVariables or description.
+ * @param build The build RunWrapper to inspect
+ * @return BUILD_UID string if found, null otherwise
+ */
+@NonCPS
+String getBuildUidFromBuild(def build) {
+    if (build == null) { return null }
+
+    // 1. Try buildVariables
+    try {
+        String var = build.buildVariables?.get('BUILD_UID')
+        if (var?.trim()) {
+            return var.trim()
+        }
+    } catch (Throwable ignored) {}
+
+    // 2. Extract from build description
+    try {
+        String desc = build.description
+        if (desc) {
+            def matcher = (desc =~ /BUILD_UID:\s*([^|\r\n<\s]+)/)
+            if (matcher.find()) {
+                String val = matcher.group(1)?.trim()
+                if (val) { return val }
+            }
+        }
+    } catch (Throwable ignored) {}
+
     return null
 }
 
@@ -176,19 +236,16 @@ def findPreviousBuildWithGroupUid(String targetGroupUid, String currentBuildUid 
     try {
         def checkBuild = currentBuild.previousBuild
         while (checkBuild != null) {
-            String prevGroupUid = getGroupUidFromBuildParams(checkBuild)
+            String prevGroupUid = getGroupUidFromBuild(checkBuild)
             if (prevGroupUid && prevGroupUid == targetGroupUid) {
                 // If currentBuildUid is present and matches the previous build's BUILD_UID,
                 // this is a "Restart from Stage", so skip it.
                 if (currentBuildUid) {
-                    try {
-                        String prevBuildUid = checkBuild.buildVariables?.get('BUILD_UID') ?:
-                            (checkBuild.description =~ /BUILD_UID:\s*([^|\r\n<\s]+)/ ? (checkBuild.description =~ /BUILD_UID:\s*([^|\r\n<\s]+)/)[0][1] : null)
-                        if (prevBuildUid && prevBuildUid == currentBuildUid) {
-                            checkBuild = checkBuild.previousBuild
-                            continue
-                        }
-                    } catch (Throwable ignored) {}
+                    String prevBuildUid = getBuildUidFromBuild(checkBuild)
+                    if (prevBuildUid && prevBuildUid == currentBuildUid) {
+                        checkBuild = checkBuild.previousBuild
+                        continue
+                    }
                 }
                 return checkBuild
             }
@@ -278,6 +335,13 @@ void initializeBuildContext(String stageName) {
 
     // Validate GROUP_UID uniqueness across previous builds
     validateGroupUidUniqueness(env.GROUP_UID, env.BUILD_UID)
+
+    // Set initial identity in build description early so any failure records identity
+    try {
+        if (!currentBuild.description || !currentBuild.description.contains('GROUP_UID:')) {
+            currentBuild.description = "BUILD_UID: ${env.BUILD_UID} | GROUP_UID: ${env.GROUP_UID}"
+        }
+    } catch (Throwable ignored) {}
 
     // Load existing stage results if available
     if (env.BUILD_STAGE_RESULTS) {

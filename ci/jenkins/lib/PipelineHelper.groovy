@@ -36,7 +36,7 @@ limitations under the License.
  *     → sets currentBuild.displayName and .description from config + BUILD_UID
  */
 
-buildUidHelper = null // Lazy-loaded by initializeStage(); explicit null initialises the Binding entry
+@groovy.transform.Field def buildUidHelper = null // Lazy-loaded by initializeStage(); explicit null initialises the Binding entry
 
 /**
  * Return configured stage timeout in minutes from env.COLLATED_STAGE_TIMEOUTS, or 0 if none.
@@ -256,6 +256,9 @@ void ensureBuildDescriptionSet(Map config) {
         while (checkBuild != null) {
             try {
                 String prevBuildUid = checkBuild.buildVariables?.get('BUILD_UID')
+                if (!prevBuildUid && buildUidHelper != null) {
+                    prevBuildUid = buildUidHelper.getBuildUidFromBuild(checkBuild)
+                }
                 if (prevBuildUid == env.BUILD_UID) {
                     originalBuildNumber = checkBuild.number
                     checkBuild = checkBuild.previousBuild
