@@ -145,7 +145,8 @@ SOLUTION:
 }
 
 /**
- * Extract GROUP_UID from a previous build via ParametersAction, buildVariables, or description.
+ * Extract GROUP_UID from a previous build via build description or buildVariables.
+ * Uses only sandbox-safe RunWrapper properties (no rawBuild or getAction).
  * @param build The build RunWrapper to inspect
  * @return GROUP_UID string if found, null otherwise
  */
@@ -153,28 +154,7 @@ SOLUTION:
 String getGroupUidFromBuild(def build) {
     if (build == null) { return null }
 
-    // 1. Try rawBuild ParametersAction if accessible
-    try {
-        def raw = build.rawBuild
-        if (raw != null) {
-            def paramsAction = raw.getAction(hudson.model.ParametersAction.class)
-            def param = paramsAction?.getParameter('GROUP_UID')
-            if (param != null && param.value != null) {
-                String val = param.value.toString().trim()
-                if (val) { return val }
-            }
-        }
-    } catch (Throwable ignored) {}
-
-    // 2. Try buildVariables (freestyle / matrix jobs)
-    try {
-        String var = build.buildVariables?.get('GROUP_UID')
-        if (var?.trim()) {
-            return var.trim()
-        }
-    } catch (Throwable ignored) {}
-
-    // 3. Extract from build description (reliable across pipeline runs and sandbox mode)
+    // 1. Extract from build description (standard across pipeline runs and 100% sandbox-safe)
     try {
         String desc = build.description
         if (desc) {
@@ -186,11 +166,20 @@ String getGroupUidFromBuild(def build) {
         }
     } catch (Throwable ignored) {}
 
+    // 2. Try buildVariables (sandbox-safe RunWrapper property)
+    try {
+        String var = build.buildVariables?.get('GROUP_UID')
+        if (var?.trim()) {
+            return var.trim()
+        }
+    } catch (Throwable ignored) {}
+
     return null
 }
 
 /**
- * Extract BUILD_UID from a previous build via buildVariables or description.
+ * Extract BUILD_UID from a previous build via build description or buildVariables.
+ * Uses only sandbox-safe RunWrapper properties (no rawBuild or getAction).
  * @param build The build RunWrapper to inspect
  * @return BUILD_UID string if found, null otherwise
  */
@@ -198,15 +187,7 @@ String getGroupUidFromBuild(def build) {
 String getBuildUidFromBuild(def build) {
     if (build == null) { return null }
 
-    // 1. Try buildVariables
-    try {
-        String var = build.buildVariables?.get('BUILD_UID')
-        if (var?.trim()) {
-            return var.trim()
-        }
-    } catch (Throwable ignored) {}
-
-    // 2. Extract from build description
+    // 1. Extract from build description (standard across pipeline runs and 100% sandbox-safe)
     try {
         String desc = build.description
         if (desc) {
@@ -215,6 +196,14 @@ String getBuildUidFromBuild(def build) {
                 String val = matcher.group(1)?.trim()
                 if (val) { return val }
             }
+        }
+    } catch (Throwable ignored) {}
+
+    // 2. Try buildVariables (sandbox-safe RunWrapper property)
+    try {
+        String var = build.buildVariables?.get('BUILD_UID')
+        if (var?.trim()) {
+            return var.trim()
         }
     } catch (Throwable ignored) {}
 
