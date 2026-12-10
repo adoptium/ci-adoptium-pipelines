@@ -248,7 +248,7 @@ void ensureBuildDescriptionSet(Map config) {
         displayName += " [${params.RELEASE_TYPE}]"
     }
 
-    String description = ''
+    String restartPrefix = ''
     boolean isRestart = env.BUILD_UID && env.BUILD_UID != '' && currentBuild.number > 1
     if (isRestart) {
         int originalBuildNumber = currentBuild.number
@@ -267,21 +267,74 @@ void ensureBuildDescriptionSet(Map config) {
             }
         }
         if (originalBuildNumber != currentBuild.number) {
-            description = "Restart of #${originalBuildNumber} | "
+            restartPrefix = _restartPrefix("${originalBuildNumber}")
         }
     }
 
-    description += "BUILD_UID: ${env.BUILD_UID} | GROUP_UID: ${env.GROUP_UID}"
+    String identity = restartPrefix + _identityCore("${env.BUILD_UID}", "${env.GROUP_UID}")
 
     if (currentBuild.displayName != displayName) {
         currentBuild.displayName = displayName
         echo "Build Display Name: ${displayName}"
     }
+
+    // Preserve any text added by stages or vendor scripts (e.g. downstream job links).
+    // Only the identity segment is managed here.
+    String description = _mergeBuildDescription(currentBuild.description ?: '', identity)
     if (currentBuild.description != description) {
         currentBuild.description = description
         echo "Build Description: ${description}"
     }
     echo "Build UID: ${env.BUILD_UID}"
+}
+
+// ── Build description identity segment ──────────────────────────────────────
+// The segment format is defined ONLY by _restartPrefix() and _identityCore().
+// The pattern used to locate an existing segment is generated from those same
+// templates (see _identityPattern), so changing the format here cannot leave
+// the matcher out of sync and cause the segment to be appended repeatedly.
+
+/** Optional leading segment for restarted builds. */
+@NonCPS
+private String _restartPrefix(String originalBuildNumber) {
+    return "Restart of #${originalBuildNumber} | ".toString()
+}
+
+/** Eye-catcher segment: always present in the description. */
+@NonCPS
+private String _identityCore(String buildUid, String groupUid) {
+    return "BUILD_UID: ${buildUid} | GROUP_UID: ${groupUid}".toString()
+}
+
+/**
+ * Build a regex matching the identity segment by rendering the templates with a
+ * placeholder value and turning each placeholder into a "any value" wildcard.
+ */
+@NonCPS
+private String _identityPattern() {
+    String ph = '\u0001'
+    Closure toRegex = { String template ->
+        template.split(ph, -1).collect { String lit -> java.util.regex.Pattern.quote(lit) }.join('[^|<\\s]*')
+    }
+    return '(?:' + toRegex(_restartPrefix(ph)) + ')?' + toRegex(_identityCore(ph, ph))
+}
+
+/**
+ * Merge the identity segment into an existing build description.
+ *   - existing empty          → identity only
+ *   - segment found           → replaced in place, surrounding text untouched
+ *   - segment not found       → identity prepended, existing text kept
+ */
+@NonCPS
+private String _mergeBuildDescription(String existing, String identity) {
+    if (!existing) {
+        return identity
+    }
+    java.util.regex.Matcher m = (existing =~ _identityPattern())
+    if (m.find()) {
+        return existing.substring(0, m.start()) + identity + existing.substring(m.end())
+    }
+    return existing.startsWith('<br>') ? identity + existing : identity + '<br>' + existing
 }
 
 return this
