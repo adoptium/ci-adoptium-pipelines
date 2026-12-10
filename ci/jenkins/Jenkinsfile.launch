@@ -64,7 +64,9 @@ String getGroupUidFromBuild(def build) {
                 if (val) { return val }
             }
         }
-    } catch (Throwable ignored) {}
+    } catch (Exception ignored) {
+        // best-effort lookup; ignore failures
+    }
 
     // 2. Try buildVariables (sandbox-safe RunWrapper property)
     try {
@@ -72,7 +74,9 @@ String getGroupUidFromBuild(def build) {
         if (var?.trim()) {
             return var.trim()
         }
-    } catch (Throwable ignored) {}
+    } catch (Exception ignored) {
+        // best-effort lookup; ignore failures
+    }
 
     return null
 }
@@ -84,7 +88,7 @@ String getGroupUidFromBuild(def build) {
  * @return The conflicting previous build RunWrapper, or null if no conflict found
  */
 @NonCPS
-def findPreviousBuildWithGroupUid(String targetGroupUid) {
+Object findPreviousBuildWithGroupUid(String targetGroupUid) {
     if (!targetGroupUid) { return null }
 
     try {
@@ -96,7 +100,9 @@ def findPreviousBuildWithGroupUid(String targetGroupUid) {
             }
             checkBuild = checkBuild.previousBuild
         }
-    } catch (Throwable ignored) {}
+    } catch (Exception ignored) {
+        // best-effort lookup; ignore failures
+    }
 
     return null
 }

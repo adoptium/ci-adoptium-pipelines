@@ -164,7 +164,9 @@ String getGroupUidFromBuild(def build) {
                 if (val) { return val }
             }
         }
-    } catch (Throwable ignored) {}
+    } catch (Exception ignored) {
+        // best-effort lookup; ignore failures
+    }
 
     // 2. Try buildVariables (sandbox-safe RunWrapper property)
     try {
@@ -172,7 +174,9 @@ String getGroupUidFromBuild(def build) {
         if (var?.trim()) {
             return var.trim()
         }
-    } catch (Throwable ignored) {}
+    } catch (Exception ignored) {
+        // best-effort lookup; ignore failures
+    }
 
     return null
 }
@@ -197,7 +201,9 @@ String getBuildUidFromBuild(def build) {
                 if (val) { return val }
             }
         }
-    } catch (Throwable ignored) {}
+    } catch (Exception ignored) {
+        // best-effort lookup; ignore failures
+    }
 
     // 2. Try buildVariables (sandbox-safe RunWrapper property)
     try {
@@ -205,7 +211,9 @@ String getBuildUidFromBuild(def build) {
         if (var?.trim()) {
             return var.trim()
         }
-    } catch (Throwable ignored) {}
+    } catch (Exception ignored) {
+        // best-effort lookup; ignore failures
+    }
 
     return null
 }
@@ -219,7 +227,7 @@ String getBuildUidFromBuild(def build) {
  * @return The conflicting previous build RunWrapper, or null if no conflict found
  */
 @NonCPS
-def findPreviousBuildWithGroupUid(String targetGroupUid, String currentBuildUid = null) {
+Object findPreviousBuildWithGroupUid(String targetGroupUid, String currentBuildUid = null) {
     if (!targetGroupUid) { return null }
 
     try {
@@ -240,7 +248,9 @@ def findPreviousBuildWithGroupUid(String targetGroupUid, String currentBuildUid 
             }
             checkBuild = checkBuild.previousBuild
         }
-    } catch (Throwable ignored) {}
+    } catch (Exception ignored) {
+        // best-effort lookup; ignore failures
+    }
 
     return null
 }
@@ -330,7 +340,9 @@ void initializeBuildContext(String stageName) {
         if (!currentBuild.description || !currentBuild.description.contains('GROUP_UID:')) {
             currentBuild.description = "BUILD_UID: ${env.BUILD_UID} | GROUP_UID: ${env.GROUP_UID}"
         }
-    } catch (Throwable ignored) {}
+    } catch (Exception ignored) {
+        // best-effort lookup; ignore failures
+    }
 
     // Load existing stage results if available
     if (env.BUILD_STAGE_RESULTS) {
