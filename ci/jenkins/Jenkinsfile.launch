@@ -45,6 +45,83 @@ String getWorkerLabel() {
 }
 
 /**
+ * Extract GROUP_UID from a previous build's parameters using sandbox-safe buildVariables.
+ * @param build The build RunWrapper to inspect
+ * @return GROUP_UID string if found, null otherwise
+ */
+@NonCPS
+String getGroupUidFromBuildParams(def build) {
+    if (build == null) { return null }
+    try {
+        String var = build.buildVariables?.get('GROUP_UID')
+        if (var?.trim()) {
+            return var.trim()
+        }
+    } catch (Throwable ignored) {}
+    return null
+}
+
+/**
+ * Find a previous build of this launch job that used the given GROUP_UID parameter.
+ *
+ * @param targetGroupUid The GROUP_UID to search for
+ * @return The conflicting previous build RunWrapper, or null if no conflict found
+ */
+@NonCPS
+def findPreviousBuildWithGroupUid(String targetGroupUid) {
+    if (!targetGroupUid) { return null }
+
+    try {
+        def checkBuild = currentBuild.previousBuild
+        while (checkBuild != null) {
+            String prevGroupUid = getGroupUidFromBuildParams(checkBuild)
+            if (prevGroupUid && prevGroupUid == targetGroupUid) {
+                return checkBuild
+            }
+            checkBuild = checkBuild.previousBuild
+        }
+    } catch (Throwable ignored) {}
+
+    return null
+}
+
+/**
+ * Validate that GROUP_UID is unique across all previous builds of this launch job.
+ * If a duplicate is found, fails the build with a clear error and actionable instructions.
+ *
+ * @param groupUid The GROUP_UID to validate
+ * @throws Exception if GROUP_UID is not unique
+ */
+void validateGroupUidUniqueness(String groupUid) {
+    if (!groupUid) { return }
+
+    def duplicateBuild = findPreviousBuildWithGroupUid(groupUid)
+    if (duplicateBuild != null) {
+        String errorMsg = """
+╔════════════════════════════════════════════════════════════════════════════╗
+║                   DUPLICATE GROUP_UID ERROR / WARNING                      ║
+╚════════════════════════════════════════════════════════════════════════════╝
+
+GROUP_UID '${groupUid}' is not unique. It was already used in previous launch build #${duplicateBuild.number}.
+
+REASON:
+  The GROUP_UID parameter must be unique for each launch job run. When a launch
+  job is triggered using 'Rebuild' or with a previously-used GROUP_UID, the
+  parameter value collides with an earlier launch run.
+
+ACTION TO TAKE:
+  If you specifically intended to run a 'Rebuild' or a new launch job:
+  You must update the GROUP_UID parameter to a unique value
+  (or leave the GROUP_UID parameter blank to auto-generate a unique ID).
+"""
+        echo errorMsg
+        error(errorMsg)
+    }
+
+    echo "✅ GROUP_UID uniqueness validated: ${groupUid}"
+}
+
+/**
  * Resolve GROUP_UID: use the supplied parameter value or auto-generate a unique one.
  */
 void resolveGroupUid() {
@@ -59,6 +136,7 @@ void resolveGroupUid() {
         echo "Generated GROUP_UID: ${env.GROUP_UID}"
     }
     currentBuild.description = "GROUP_UID: ${env.GROUP_UID}"
+    validateGroupUidUniqueness(env.GROUP_UID)
 }
 
 /**

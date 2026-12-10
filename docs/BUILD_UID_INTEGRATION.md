@@ -65,6 +65,7 @@ GROUP_UID:
   if env.GROUP_UID is already set → reuse (already resolved earlier in this run)
   else if params.GROUP_UID is non-empty → use the job parameter value
   else → generate "group-<yyyyMMdd-HHmmss>-<uuid8>"
+  validate uniqueness against previous builds' parameters (validateGroupUidUniqueness)
 
 BUILD_STAGE_RESULTS:
   if env.BUILD_STAGE_RESULTS is set → parse and log existing results
@@ -127,6 +128,7 @@ After all stages complete:
 - Links all platform builds triggered by the same launch job run
 - Resolution priority: existing `env.GROUP_UID` → `params.GROUP_UID` → auto-generate
 - The launch pipeline (`Jenkinsfile.launch`) generates `GROUP_UID` and passes it as a job parameter to every platform build job it triggers
+- **Uniqueness validation**: `GROUP_UID` must be unique across all previous runs of a job. If a build fails and a user triggers a **Rebuild** (which copies parameters from the prior build) rather than **Restart from Stage**, `validateGroupUidUniqueness()` inspects `currentBuild.previousBuild` parameters (`build.buildVariables.GROUP_UID`) and immediately fails the build with a descriptive warning log advising to either use **Restart from Stage** or update `GROUP_UID` to a unique value.
 - **Custom value**: supply a human-readable string via the `GROUP_UID` parameter on the launch job or directly on a platform build job (e.g. `"April 2026 CPU jdk21u release"`). Any non-empty value is used as-is and propagated to all platform builds in that run.
 
 ### `BUILD_STAGE_RESULTS`
@@ -196,13 +198,16 @@ Smoke Tests (new agent allocation):
 ### Rebuild (not Restart) — user error
 
 ```text
-Smoke Tests (new build, env vars cleared):
+Initialize (new build, previous parameters reused by Rebuild):
   initializeBuildContext():
     BUILD_UID generated (new, different value)
-    BUILD_STAGE_RESULTS = "" (empty — new build)
-  validatePrerequisites():
-    BUILD_STAGE_RESULTS is empty on non-Initialize stage
-    → error: "Cannot validate prerequisites... Use 'Restart from Stage', not 'Rebuild'"
+    GROUP_UID from params (stale value from failed build #1)
+  validateGroupUidUniqueness():
+    Checks previousBuild.buildVariables['GROUP_UID']
+    Build #1 had GROUP_UID == params.GROUP_UID (and different BUILD_UID)
+    → error: "DUPLICATE GROUP_UID ERROR: GROUP_UID '...' is not unique.
+              Use 'Restart from Stage' on build #1 instead of 'Rebuild',
+              or update GROUP_UID to a unique value."
 ```
 
 ### Build aborted by user
