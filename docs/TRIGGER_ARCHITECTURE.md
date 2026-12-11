@@ -108,7 +108,7 @@ All trigger scripts (whether core or vendor-defined) are governed by the same un
 | Field | Used in | Required | Default when absent | Description |
 |---|---|---|---|---|
 | `monitorRepo` | all detect types | yes | — | Git repository URL to watch for tags |
-| `buildTagPattern` | `detect-build-tag-*`, `detect-ga-tag` | no | `detect-build-tag-*`: version-derived (see below); `detect-ga-tag`: `{gaBuildTag}_adopt` | `detect-build-tag-*`: ERE regular expression to match the build tag. `detect-ga-tag`: **not a regex** — exact tag-name template that must contain `{gaBuildTag}`, replaced by the upstream build tag found at the GA commit (e.g. `{gaBuildTag}_adopt` → `jdk-21.0.5+11_adopt`) |
+| `buildTagPattern` | `detect-build-tag-*`, `detect-ga-tag` | no | `detect-build-tag-*`: version-derived (see below); `detect-ga-tag`: `{gaBuildTag}_adopt` | `detect-build-tag-*`: ERE regular expression to match the build tag. `detect-ga-tag`: **not a regular expression** — exact tag-name template that must contain `{gaBuildTag}`, replaced by the upstream build tag found at the GA commit (e.g. `{gaBuildTag}_adopt` → `jdk-21.0.5+11_adopt`) |
 | `gaTagPattern` | `detect-ga-tag` | no | `.*-ga$` | ERE regular expression to match the GA tag |
 | `publishNameMap` | `detect-build-tag-*` | yes | — | `sed` expression: detected tag → publish name |
 | `targetReleaseTagMap` | `detect-build-tag-*` | yes | — | `sed` expression: publish name → release tag checked on `targetRepo` |
