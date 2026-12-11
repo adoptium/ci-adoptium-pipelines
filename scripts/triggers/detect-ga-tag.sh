@@ -231,14 +231,16 @@ main() {
 	# buildTagPattern and corresponds to the best upstream build tag.
 	# The exact naming convention (e.g. suffix appended to the upstream tag)
 	# is vendor-defined via buildTagPattern in trigger-version-config.json.
+	# The mirror tag must start with the upstream tag and not continue with a
+	# digit, so that e.g. "jdk-21.0.1+1" does not match "jdk-21.0.1+12_adopt".
 	log_info "Looking for mirror build tag for '${best_upstream_tag}' matching '${build_tag_pattern}'..."
 	local scm_ref
 	scm_ref=$(printf '%s\n' "${all_remote_tags}" |
 		grep -v '\^{}' |
 		tr -s '\t ' ' ' | cut -d' ' -f2 | sed 's|refs/tags/||' |
 		grep -E "${build_tag_pattern}" |
-		grep -F "${best_upstream_tag}" |
-		tr -d '\n') || true
+		awk -v p="${best_upstream_tag}" 'index($0, p) == 1 && substr($0, length(p) + 1, 1) !~ /[0-9]/' |
+		sort -V -r | head -1 | tr -d '\n') || true
 
 	if [ -z "${scm_ref}" ]; then
 		log_warn "No mirror build tag for '${best_upstream_tag}' matching '${build_tag_pattern}' found"
