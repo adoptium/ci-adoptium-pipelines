@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# -*- coding: utf-8 -*-
 ################################################################################
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -119,34 +120,38 @@ def get_platform_key(architecture, target_os):
     return f"{arch_seg}_{target_os}"
 
 
-def extract_variant_value(value, variant):
+def get_flat_value(value, field_name, platform_key):
     """
-    Extract variant-specific value from config.
-    Handles both simple strings and variant-specific objects.
+    Return a platform property value, which must be a plain (flat) value.
+
+    Each vendor config repository holds the configuration for a single
+    variant, so properties such as buildArgs, configureArgs, dockerFile,
+    dockerImage and additionalNodeLabels are plain "property": value pairs.
+    Variant-keyed maps (e.g. {"temurin": "...", "openj9": "..."}) are no
+    longer supported; convert legacy configs with
+    tools/migrate-groovy-pipeline-configs.py --variant <variant>.
 
     Args:
-        value: Either a string or a dict with variant keys
-        variant: The variant to extract (temurin, openj9, hotspot)
+        value: The property value from the platform configuration
+        field_name: Property name, used in the error message
+        platform_key: Platform key, used in the error message
 
     Returns:
-        The value for the specified variant, or None
+        The value, or None if it is not set
+
+    Exits with an error if the value is a variant-keyed map.
     """
-    if value is None:
-        return None
-
-    # If it's a string, return it directly
-    if isinstance(value, str):
-        return value
-
-    # If it's a dict, extract variant-specific value
     if isinstance(value, dict):
-        variant_value = value.get(variant)
-        if variant_value is not None:
-            return variant_value
-        # Fall back to 'default' key if present
-        return value.get("default")
-
-    return None
+        print(
+            f"ERROR: Property '{field_name}' for platform '{platform_key}' is a "
+            f"variant-keyed map ({', '.join(value.keys())}). Variant maps are not "
+            "supported; configuration files must hold a single flat value. "
+            "Convert the config with: tools/migrate-groovy-pipeline-configs.py "
+            "--variant <variant>",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+    return value
 
 
 def resolve_label_placeholders(template, target_os, architecture):
@@ -162,17 +167,16 @@ def resolve_label_placeholders(template, target_os, architecture):
     return template.replace("{os}", os_suffix).replace("{arch}", arch_suffix)
 
 
-def build_node_label(build_label_template, additional_labels, target_os, architecture):
+def build_node_label(build_label_template, target_os, architecture):
     """Build the fully-resolved Build-stage node label.
 
-    Resolves {os} and {arch} placeholders in the stageAgentLabels["02-build"]
-    template via the sw.os.* / hw.arch.* label schema, then appends any
-    platform additionalNodeLabels with '&&'.
+    Resolves {os} and {arch} placeholders in the label template via the
+    sw.os.* / hw.arch.* label schema.  Platform additionalNodeLabels are NOT
+    appended here: they are exposed as buildConfig.ADDITIONAL_NODE_LABELS and
+    added to a stage label only where its stageAgentLabels template (in
+    jenkins_job_config.json) contains the {additionalNodeLabels} placeholder.
     """
-    label = resolve_label_placeholders(build_label_template, target_os, architecture)
-    if additional_labels:
-        label = label + "&&" + additional_labels
-    return label
+    return resolve_label_placeholders(build_label_template, target_os, architecture)
 
 
 def load_configuration(args):
@@ -287,15 +291,19 @@ def load_configuration(args):
 
     platform_config = build_configurations[platform_key]
 
-    # Extract variant-specific values
-    build_args = extract_variant_value(platform_config.get("buildArgs"), variant)
-    configure_args = extract_variant_value(
-        platform_config.get("configureArgs"), variant
+    # Read build tool properties — these must be flat values (no variant maps)
+    build_args = get_flat_value(platform_config.get("buildArgs"), "buildArgs", platform_key)
+    configure_args = get_flat_value(
+        platform_config.get("configureArgs"), "configureArgs", platform_key
     )
-    docker_image = extract_variant_value(platform_config.get("dockerImage"), variant)
-    docker_file = extract_variant_value(platform_config.get("dockerFile"), variant)
-    additional_node_labels = extract_variant_value(
-        platform_config.get("additionalNodeLabels"), variant
+    docker_image = get_flat_value(
+        platform_config.get("dockerImage"), "dockerImage", platform_key
+    )
+    docker_file = get_flat_value(
+        platform_config.get("dockerFile"), "dockerFile", platform_key
+    )
+    additional_node_labels = get_flat_value(
+        platform_config.get("additionalNodeLabels"), "additionalNodeLabels", platform_key
     )
     podman_args = platform_config.get("podmanArgs", "")
 
@@ -303,9 +311,7 @@ def load_configuration(args):
     # CI-specific stageAgentLabels (from jenkins_job_config.json) are injected by
     # ci/jenkins/lib/load-jenkins-json-config.py which augments this file after generation.
     build_label_template = "ci.role.build&&sw.os.{os}&&hw.arch.{arch}"
-    node_label = build_node_label(
-        build_label_template, additional_node_labels, target_os, architecture
-    )
+    node_label = build_node_label(build_label_template, target_os, architecture)
 
     # ── Generate pipeline-config.json ────────────────────────────────────────
     #
@@ -321,7 +327,7 @@ def load_configuration(args):
     #                   not by stage scripts.
     #
     #   repoDefaults  — DEFAULT git refs from adoptium_pipeline_config.json that
-    #                   stage scripts (02-build.sh, 14-aqa-tests.sh, …) fall back
+    #                   stage scripts (020-build.sh, 140-aqa-tests.sh, …) fall back
     #                   to when their own stage params (BUILD_REF, AQA_REF) are
     #                   empty.  Exposed as CONFIG_BUILD_REF / CONFIG_AQA_REF env
     #                   vars.  Stage params always take precedence.
@@ -338,6 +344,7 @@ def load_configuration(args):
             "BUILD_ARGS": build_args or "",
             "CONFIGURE_ARGS": configure_args or "",
             "NODE_LABEL": node_label,
+            "ADDITIONAL_NODE_LABELS": additional_node_labels or "",
             "DOCKER_IMAGE": docker_image or "",
             "DOCKER_FILE": docker_file or "",
             "DOCKER_REGISTRY": platform_config.get("dockerRegistry", ""),

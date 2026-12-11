@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# -*- coding: utf-8 -*-
 ################################################################################
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -94,21 +95,45 @@ _OS_SUFFIX = {
 #   }
 _ANY_SENTINEL = "__any__"
 
+# Placeholder replaced with the platform's additionalNodeLabels value from
+# jdkNN_pipeline_config.json (e.g. 'sw.tool.xcode.15_0_1').  When the platform
+# has no additionalNodeLabels the placeholder and its adjacent '&&' are removed.
+_ADDITIONAL_NODE_LABELS_PLACEHOLDER = "{additionalNodeLabels}"
 
-def _resolve_label(template, target_os, architecture):
-    """Resolve {os} and {arch} placeholders in a label template.
+
+def _resolve_label(template, target_os, architecture, additional_node_labels=""):
+    """Resolve {os}, {arch} and {additionalNodeLabels} placeholders in a label template.
 
     Replaces {os} with the sw.os suffix and {arch} with the hw.arch suffix
     so that templates like 'ci.role.build&&sw.os.{os}&&hw.arch.{arch}'
     produce 'ci.role.build&&sw.os.linux&&hw.arch.x86' — not a double-prefixed
     result like 'sw.os.sw.os.linux'.
 
+    {additionalNodeLabels} is replaced verbatim with additional_node_labels.
+    If that value is empty the placeholder segment is dropped, so
+    'ci.role.build&&{additionalNodeLabels}' becomes 'ci.role.build'.
+
     The __any__ sentinel key is passed through verbatim — call sites must skip
     substitution for that key (see generateJenkinsConfig).
     """
     os_suffix = _OS_SUFFIX.get(target_os, target_os)
     arch_suffix = _ARCH_SUFFIX.get(architecture, architecture)
-    return template.replace("{os}", os_suffix).replace("{arch}", arch_suffix)
+    label = template.replace("{os}", os_suffix).replace("{arch}", arch_suffix)
+
+    # Substitute at the '&&'-segment level so an empty value removes the
+    # placeholder together with its separator, with no dangling '&&'.
+    segments = []
+    for segment in label.split("&&"):
+        if segment.strip() == _ADDITIONAL_NODE_LABELS_PLACEHOLDER:
+            if additional_node_labels:
+                segments.append(additional_node_labels)
+        else:
+            segments.append(
+                segment.replace(
+                    _ADDITIONAL_NODE_LABELS_PLACEHOLDER, additional_node_labels or ""
+                )
+            )
+    return "&&".join(segments)
 
 
 def generateJenkinsConfig(config_repo_path, pipeline_config_path, output_path):
@@ -160,36 +185,34 @@ def generateJenkinsConfig(config_repo_path, pipeline_config_path, output_path):
 
     target_os = pipeline_config["buildConfig"]["TARGET_OS"]
     architecture = pipeline_config["buildConfig"]["ARCHITECTURE"]
+    additional_node_labels = pipeline_config["buildConfig"].get(
+        "ADDITIONAL_NODE_LABELS", ""
+    )
 
-    # Resolve {os}/{arch} placeholders to sw.os.* / hw.arch.* schema tokens.
-    # The __any__ sentinel is passed through verbatim — it represents a generic
-    # agent label with no OS/arch binding.
+    # Resolve {os}/{arch}/{additionalNodeLabels} placeholders.  {os}/{arch}
+    # become sw.os.* / hw.arch.* schema tokens.  The __any__ sentinel is passed
+    # through verbatim — it represents a generic agent label with no OS/arch
+    # binding.
     resolved = {
         stage: (
             template
             if stage == _ANY_SENTINEL
-            else _resolve_label(template, target_os, architecture)
+            else _resolve_label(
+                template, target_os, architecture, additional_node_labels
+            )
         )
         for stage, template in stage_agent_labels.items()
     }
 
-    # Build the jenkins-config.json output — pipeline-config.json is not touched
-    build_node_label = resolved.get("02-build", "")
-    additional_node_labels = pipeline_config["buildConfig"].get(
-        "ADDITIONAL_NODE_LABELS", ""
-    )
-    if build_node_label and additional_node_labels:
-        build_node_label = build_node_label + "&&" + additional_node_labels
-
-    # Pass activeNodeTimeoutMinutes through to jenkins-config.json so the
-    # Jenkinsfile can enforce a "no active nodes" timeout at node() allocation.
-    active_node_timeout = jenkins_config.get("activeNodeTimeoutMinutes", 10)
+    # Build the jenkins-config.json output — pipeline-config.json is not touched.
+    # additionalNodeLabels are only included where a stage template opts in via
+    # the {additionalNodeLabels} placeholder.
+    build_node_label = resolved.get("020-build", "")
 
     jenkins_out = {
         "stageAgentLabels": stage_agent_labels,
         "resolvedStageAgentLabels": resolved,
         "buildNodeLabel": build_node_label,
-        "activeNodeTimeoutMinutes": active_node_timeout,
     }
 
     with open(Path(output_path), "w", encoding="utf-8") as f:

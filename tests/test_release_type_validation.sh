@@ -12,9 +12,64 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 ################################################################################
-# Test script to demonstrate RELEASE_TYPE parameter validation
+# Test script for RELEASE_TYPE parameter validation in load-pipeline-config-json.py
 
-set +e # Don't exit on error so we can see all test results
+set -uo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PYTHON_SCRIPT="${SCRIPT_DIR}/../scripts/lib/load-pipeline-config-json.py"
+
+FAILED_TESTS=0
+TOTAL_TESTS=0
+
+# Create temporary mock config repository fixture
+TEMP_DIR=$(mktemp -d)
+trap 'rm -rf "${TEMP_DIR}"' EXIT
+
+mkdir -p "${TEMP_DIR}/configurations" "${TEMP_DIR}/out"
+
+cat >"${TEMP_DIR}/adoptium_pipeline_config.json" <<'EOF'
+{
+  "repository": {
+    "buildBranch": "master",
+    "buildRepoUrl": "https://github.com/adoptium/temurin-build",
+    "aqaBranch": "master",
+    "aqaRepoUrl": "https://github.com/adoptium/aqa-tests"
+  },
+  "defaultVariant": "temurin",
+  "configFilePrefix": "configurations/"
+}
+EOF
+
+cat >"${TEMP_DIR}/configurations/jdk21u_pipeline_config.json" <<'EOF'
+{
+  "openjdkVersion": "jdk21u",
+  "buildConfigurations": {
+    "x86-64_linux": {
+      "buildArgs": "",
+      "configureArgs": ""
+    }
+  }
+}
+EOF
+
+assert_exit_code() {
+	local test_name="$1"
+	local actual_rc="$2"
+	local expected_rc="$3"
+	TOTAL_TESTS=$((TOTAL_TESTS + 1))
+
+	if [[ "${actual_rc}" -eq "${expected_rc}" ]]; then
+		echo "  ✓ PASS: ${test_name} (exit code ${actual_rc})"
+		return 0
+	else
+		echo "  ✗ FAIL: ${test_name}"
+		echo "    Expected exit code: ${expected_rc}"
+		echo "    Actual exit code:   ${actual_rc}"
+		FAILED_TESTS=$((FAILED_TESTS + 1))
+		return 1
+	fi
+}
 
 echo "=========================================="
 echo "Testing RELEASE_TYPE Parameter Validation"
@@ -22,100 +77,87 @@ echo "=========================================="
 echo ""
 
 # Test 1: Valid value - NIGHTLY
-echo "Test 1: Valid value - NIGHTLY"
-python3 ../scripts/lib/load-pipeline-config-json.py \
+python3 "${PYTHON_SCRIPT}" \
 	--jdk-version jdk21u \
 	--variant temurin \
 	--target-os linux \
 	--architecture x64 \
 	--release-type NIGHTLY \
-	--config-dir ../configurations \
-	--output-dir /tmp/test-output 2>&1 | head -5
-echo "Exit code: $?"
-echo ""
+	--config-repo-path "${TEMP_DIR}" \
+	--output-dir "${TEMP_DIR}/out" >/dev/null 2>&1
+assert_exit_code "Test 1: Valid value - NIGHTLY" "$?" 0
 
 # Test 2: Valid value - WEEKLY
-echo "Test 2: Valid value - WEEKLY"
-python3 ../scripts/lib/load-pipeline-config-json.py \
+python3 "${PYTHON_SCRIPT}" \
 	--jdk-version jdk21u \
 	--variant temurin \
 	--target-os linux \
 	--architecture x64 \
 	--release-type WEEKLY \
-	--config-dir ../configurations \
-	--output-dir /tmp/test-output 2>&1 | head -5
-echo "Exit code: $?"
-echo ""
+	--config-repo-path "${TEMP_DIR}" \
+	--output-dir "${TEMP_DIR}/out" >/dev/null 2>&1
+assert_exit_code "Test 2: Valid value - WEEKLY" "$?" 0
 
 # Test 3: Valid value - RELEASE
-echo "Test 3: Valid value - RELEASE"
-python3 ../scripts/lib/load-pipeline-config-json.py \
+python3 "${PYTHON_SCRIPT}" \
 	--jdk-version jdk21u \
 	--variant temurin \
 	--target-os linux \
 	--architecture x64 \
 	--release-type RELEASE \
-	--config-dir ../configurations \
-	--output-dir /tmp/test-output 2>&1 | head -5
-echo "Exit code: $?"
-echo ""
+	--config-repo-path "${TEMP_DIR}" \
+	--output-dir "${TEMP_DIR}/out" >/dev/null 2>&1
+assert_exit_code "Test 3: Valid value - RELEASE" "$?" 0
 
-# Test 4: Invalid value - lowercase
-echo "Test 4: Invalid value - 'nightly' (lowercase)"
-python3 ../scripts/lib/load-pipeline-config-json.py \
+# Test 4: Valid value - case-insensitive 'nightly' (lowercase accepted)
+python3 "${PYTHON_SCRIPT}" \
 	--jdk-version jdk21u \
 	--variant temurin \
 	--target-os linux \
 	--architecture x64 \
 	--release-type nightly \
-	--config-dir ../configurations \
-	--output-dir /tmp/test-output 2>&1
-echo "Exit code: $?"
-echo ""
+	--config-repo-path "${TEMP_DIR}" \
+	--output-dir "${TEMP_DIR}/out" >/dev/null 2>&1
+assert_exit_code "Test 4: Case-insensitive value - 'nightly' (lowercase)" "$?" 0
 
-# Test 5: Invalid value - typo
-echo "Test 5: Invalid value - 'RELASE' (typo)"
-python3 ../scripts/lib/load-pipeline-config-json.py \
+# Test 5: Invalid value - 'RELASE' (typo)
+python3 "${PYTHON_SCRIPT}" \
 	--jdk-version jdk21u \
 	--variant temurin \
 	--target-os linux \
 	--architecture x64 \
 	--release-type RELASE \
-	--config-dir ../configurations \
-	--output-dir /tmp/test-output 2>&1
-echo "Exit code: $?"
-echo ""
+	--config-repo-path "${TEMP_DIR}" \
+	--output-dir "${TEMP_DIR}/out" >/dev/null 2>&1
+assert_exit_code "Test 5: Invalid value - 'RELASE' (typo rejected)" "$?" 1
 
-# Test 6: Invalid value - random string
-echo "Test 6: Invalid value - 'FOOBAR'"
-python3 ../scripts/lib/load-pipeline-config-json.py \
+# Test 6: Invalid value - 'FOOBAR' (random string)
+python3 "${PYTHON_SCRIPT}" \
 	--jdk-version jdk21u \
 	--variant temurin \
 	--target-os linux \
 	--architecture x64 \
 	--release-type FOOBAR \
-	--config-dir ../configurations \
-	--output-dir /tmp/test-output 2>&1
-echo "Exit code: $?"
-echo ""
+	--config-repo-path "${TEMP_DIR}" \
+	--output-dir "${TEMP_DIR}/out" >/dev/null 2>&1
+assert_exit_code "Test 6: Invalid value - 'FOOBAR' (rejected)" "$?" 1
 
-# Test 7: No value provided (should use default NIGHTLY)
-echo "Test 7: No --release-type provided (should default to NIGHTLY)"
-python3 ../scripts/lib/load-pipeline-config-json.py \
+# Test 7: No --release-type provided (should default to NIGHTLY)
+python3 "${PYTHON_SCRIPT}" \
 	--jdk-version jdk21u \
 	--variant temurin \
 	--target-os linux \
 	--architecture x64 \
-	--config-dir ../configurations \
-	--output-dir /tmp/test-output 2>&1 | head -5
-echo "Exit code: $?"
+	--config-repo-path "${TEMP_DIR}" \
+	--output-dir "${TEMP_DIR}/out" >/dev/null 2>&1
+assert_exit_code "Test 7: No --release-type provided (defaults to NIGHTLY)" "$?" 0
+
 echo ""
-
 echo "=========================================="
-echo "Test Summary"
+echo "Summary: $((TOTAL_TESTS - FAILED_TESTS))/${TOTAL_TESTS} tests passed"
 echo "=========================================="
-echo "Tests 1-3: Should succeed (exit code 0)"
-echo "Tests 4-6: Should fail with validation error (exit code 2)"
-echo "Test 7: Should succeed with default NIGHTLY (exit code 0)"
 
-# Made with Bob
+if [[ "${FAILED_TESTS}" -gt 0 ]]; then
+	exit 1
+fi
+exit 0

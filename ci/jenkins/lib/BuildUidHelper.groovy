@@ -92,7 +92,7 @@ void validatePrerequisites(String currentStage, List<String> requiredStages) {
 
     // Special case: If BUILD_STAGE_RESULTS is empty and we're not in Initialize stage,
     // this is likely a Rebuild of a restarted build. Fail with clear user error.
-    if (stageResults.empty && currentStage != '01-initialize') {
+    if (stageResults.empty && currentStage != '010-initialize') {
         String errorMsg = """
 ╔════════════════════════════════════════════════════════════════════════════╗
 ║                              USER ERROR                                    ║
@@ -145,6 +145,159 @@ SOLUTION:
 }
 
 /**
+ * Extract GROUP_UID from a previous build via build description or buildVariables.
+ * Uses only sandbox-safe RunWrapper properties (no rawBuild or getAction).
+ * @param build The build RunWrapper to inspect
+ * @return GROUP_UID string if found, null otherwise
+ */
+@NonCPS
+String getGroupUidFromBuild(def build) {
+    if (build == null) { return null }
+
+    // 1. Extract from build description (standard across pipeline runs and 100% sandbox-safe)
+    try {
+        String desc = build.description
+        if (desc) {
+            def matcher = (desc =~ /GROUP_UID:\s*([^|\r\n<]+)/)
+            if (matcher.find()) {
+                String val = matcher.group(1)?.trim()
+                if (val) { return val }
+            }
+        }
+    } catch (Exception ignored) {
+        // best-effort lookup; ignore failures
+    }
+
+    // 2. Try buildVariables (sandbox-safe RunWrapper property)
+    try {
+        String var = build.buildVariables?.get('GROUP_UID')
+        if (var?.trim()) {
+            return var.trim()
+        }
+    } catch (Exception ignored) {
+        // best-effort lookup; ignore failures
+    }
+
+    return null
+}
+
+/**
+ * Extract BUILD_UID from a previous build via build description or buildVariables.
+ * Uses only sandbox-safe RunWrapper properties (no rawBuild or getAction).
+ * @param build The build RunWrapper to inspect
+ * @return BUILD_UID string if found, null otherwise
+ */
+@NonCPS
+String getBuildUidFromBuild(def build) {
+    if (build == null) { return null }
+
+    // 1. Extract from build description (standard across pipeline runs and 100% sandbox-safe)
+    try {
+        String desc = build.description
+        if (desc) {
+            def matcher = (desc =~ /BUILD_UID:\s*([^|\r\n<\s]+)/)
+            if (matcher.find()) {
+                String val = matcher.group(1)?.trim()
+                if (val) { return val }
+            }
+        }
+    } catch (Exception ignored) {
+        // best-effort lookup; ignore failures
+    }
+
+    // 2. Try buildVariables (sandbox-safe RunWrapper property)
+    try {
+        String var = build.buildVariables?.get('BUILD_UID')
+        if (var?.trim()) {
+            return var.trim()
+        }
+    } catch (Exception ignored) {
+        // best-effort lookup; ignore failures
+    }
+
+    return null
+}
+
+/**
+ * Find a previous build of the current job that used the given GROUP_UID parameter,
+ * excluding builds that are part of the same restart chain (matching currentBuildUid).
+ *
+ * @param targetGroupUid The GROUP_UID to search for
+ * @param currentBuildUid The BUILD_UID of the current build
+ * @return The conflicting previous build RunWrapper, or null if no conflict found
+ */
+@NonCPS
+Object findPreviousBuildWithGroupUid(String targetGroupUid, String currentBuildUid = null) {
+    if (!targetGroupUid) { return null }
+
+    try {
+        def checkBuild = currentBuild.previousBuild
+        while (checkBuild != null) {
+            String prevGroupUid = getGroupUidFromBuild(checkBuild)
+            if (prevGroupUid && prevGroupUid == targetGroupUid) {
+                // If currentBuildUid is present and matches the previous build's BUILD_UID,
+                // this is a "Restart from Stage", so skip it.
+                if (currentBuildUid) {
+                    String prevBuildUid = getBuildUidFromBuild(checkBuild)
+                    if (prevBuildUid && prevBuildUid == currentBuildUid) {
+                        checkBuild = checkBuild.previousBuild
+                        continue
+                    }
+                }
+                return checkBuild
+            }
+            checkBuild = checkBuild.previousBuild
+        }
+    } catch (Exception ignored) {
+        // best-effort lookup; ignore failures
+    }
+
+    return null
+}
+
+/**
+ * Validate that GROUP_UID is unique across all previous builds of this job.
+ * If a duplicate is found (and not part of the same restart chain), fails the build
+ * with a clear error and actionable instructions.
+ *
+ * @param groupUid The GROUP_UID to validate
+ * @param currentBuildUid The BUILD_UID of the current build
+ * @throws Exception if GROUP_UID is not unique
+ */
+void validateGroupUidUniqueness(String groupUid, String currentBuildUid = null) {
+    if (!groupUid) { return }
+
+    def duplicateBuild = findPreviousBuildWithGroupUid(groupUid, currentBuildUid)
+    if (duplicateBuild != null) {
+        String errorMsg = """
+╔════════════════════════════════════════════════════════════════════════════╗
+║                   DUPLICATE GROUP_UID ERROR / WARNING                      ║
+╚════════════════════════════════════════════════════════════════════════════╝
+
+GROUP_UID '${groupUid}' is not unique. It was already used in previous build #${duplicateBuild.number}.
+
+REASON:
+  The GROUP_UID parameter must be unique for each job run. When a previous
+  build fails and 'Rebuild' is used instead of 'Restart from Stage', Jenkins
+  copies the parameters from the previous build without changing the GROUP_UID.
+
+ACTION TO TAKE:
+  1. If you intended to resume the failed build from where it left off:
+     Use 'Restart from Stage' on build #${duplicateBuild.number} instead of 'Rebuild'.
+     'Restart from Stage' preserves the build context and stage completion history.
+
+  2. If you specifically intended to run a new build ('Rebuild'):
+     You must update the GROUP_UID parameter to a unique value
+     (or leave the GROUP_UID parameter blank to auto-generate a unique ID).
+"""
+        echo errorMsg
+        error(errorMsg)
+    }
+
+    echo "✅ GROUP_UID uniqueness validated: ${groupUid}"
+}
+
+/**
  * Initialize BUILD_UID and load existing stage results
  * Call this at the start of each stage
  * @param stageName Name of the current stage
@@ -177,6 +330,18 @@ void initializeBuildContext(String stageName) {
             env.GROUP_UID = "group-${timestamp}-${random}"
             echo "Generated new GROUP_UID: ${env.GROUP_UID}"
         }
+    }
+
+    // Validate GROUP_UID uniqueness across previous builds
+    validateGroupUidUniqueness(env.GROUP_UID, env.BUILD_UID)
+
+    // Set initial identity in build description early so any failure records identity
+    try {
+        if (!currentBuild.description || !currentBuild.description.contains('GROUP_UID:')) {
+            currentBuild.description = "BUILD_UID: ${env.BUILD_UID} | GROUP_UID: ${env.GROUP_UID}"
+        }
+    } catch (Exception ignored) {
+        // best-effort lookup; ignore failures
     }
 
     // Load existing stage results if available

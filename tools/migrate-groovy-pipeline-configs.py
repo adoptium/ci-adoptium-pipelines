@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# -*- coding: utf-8 -*-
 ################################################################################
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -18,23 +19,31 @@ Migrate legacy Groovy pipeline configurations to new JSON architecture.
 This tool converts legacy Groovy configs to the new launch job architecture:
 - Uses batch-convert-groovy-configs.py for conversion
 - Removes "u" suffix from output filenames
+- Flattens variant-keyed properties (buildArgs, configureArgs, dockerFile,
+  dockerImage, additionalNodeLabels, ...) to the single required --variant
 - Generates adoptium_pipeline_config.json  (CI-agnostic config)
 - Generates jenkins_job_config.json        (Jenkins-specific config)
 - Structures output for launch job + platform job architecture
+
+Each vendor has its own config repository, so the generated configs contain
+only the values for one variant, as plain "property": value pairs.  A
+variant-keyed property that has no entry for the chosen variant (and no
+"default" entry) is dropped from the output.
 
 Usage:
     # Convert all configs and generate config files
     python3 migrate-groovy-pipeline-configs.py \
         --source ~/workspace/ci-jenkins-pipelines/pipelines/jobs/configurations \
-        --output ~/workspace/ci-temurin-config
+        --output ~/workspace/ci-temurin-config \
+        --variant temurin
 
     # Dry run to preview
     python3 migrate-groovy-pipeline-configs.py \
-        --source ./configs --output ./output --dry-run
+        --source ./configs --output ./output --variant temurin --dry-run
 
     # Verbose output
     python3 migrate-groovy-pipeline-configs.py \
-        --source ./configs --output ./output --verbose
+        --source ./configs --output ./output --variant temurin --verbose
 """
 
 import argparse
@@ -120,6 +129,7 @@ def check_if_job_disabled(source_dir: Path, version: str) -> bool:
 
 def generate_adoptium_pipeline_config(
     version_configs: List[Dict[str, Any]],
+    variant: str,
 ) -> Dict[str, Any]:
     """Generate adoptium_pipeline_config.json — CI-agnostic configuration."""
     version_configs_sorted = sorted(version_configs, key=lambda x: x["version"])
@@ -133,13 +143,12 @@ def generate_adoptium_pipeline_config(
         "activeJdkVersions": active_versions,
         "defaultBuildArgs": "",
         "defaultConfigureArgs": "",
-        "defaultVariant": "temurin",
+        "defaultVariant": variant,
         "configFilePrefix": "configurations/",
         "configFileSuffix": "_pipeline_config.json",
         "repository": {
             "url": "https://github.com/adoptium/ci-adoptium-pipelines.git",
             "branch": "main",
-            "credentialsId": "",
             "buildRepoUrl": "https://github.com/adoptium/temurin-build.git",
             "buildBranch": "master",
             "aqaRepoUrl": "https://github.com/adoptium/aqa-tests.git",
@@ -172,27 +181,46 @@ PLATFORM_KEY_MAP = {
 }
 
 
+def flatten_variant_fields(
+    platform_config: Dict[str, Any], variant: str
+) -> List[str]:
+    """Flatten variant-keyed properties of a platform entry to one variant (in-place).
+
+    Any property whose value is a dict is treated as variant-keyed
+    (e.g. buildArgs, configureArgs, dockerFile, dockerImage,
+    additionalNodeLabels, crossCompile) and is replaced by the plain value for
+    ``variant``.  If the dict has no ``variant`` key the ``default`` key is
+    used.  If neither exists the property is dropped.
+
+    Returns the names of the properties that were dropped.
+    """
+    dropped: List[str] = []
+    for key, value in list(platform_config.items()):
+        if not isinstance(value, dict):
+            continue
+        if variant in value:
+            platform_config[key] = value[variant]
+        elif "default" in value:
+            platform_config[key] = value["default"]
+        else:
+            del platform_config[key]
+            dropped.append(key)
+    return dropped
+
+
 def _strip_create_sbom(args_str: str) -> str:
     """Remove --create-sbom flag from a buildArgs string, collapsing extra whitespace."""
     return re.sub(r"\s*--create-sbom\b", "", args_str).strip()
 
 
 def _strip_create_sbom_from_build_args(platform_config: Dict[str, Any]) -> None:
-    """Remove --create-sbom from buildArgs in a platform config entry (in-place).
+    """Remove --create-sbom from buildArgs in a (flattened) platform config entry.
 
-    buildArgs may be a plain string or a variant dict (e.g. {"temurin": "..."}).
     --create-sbom is now controlled by the CREATE_SBOM stage parameter.
     """
     build_args = platform_config.get("buildArgs")
-    if build_args is None:
-        return
     if isinstance(build_args, str):
         platform_config["buildArgs"] = _strip_create_sbom(build_args)
-    elif isinstance(build_args, dict):
-        platform_config["buildArgs"] = {
-            variant: _strip_create_sbom(val) if isinstance(val, str) else val
-            for variant, val in build_args.items()
-        }
 
 
 def migrate_platform_keys(config: Dict[str, Any]) -> None:
@@ -381,44 +409,43 @@ def migrate_label_tokens(label_value: str) -> str:
 
 
 def migrate_additional_node_labels(platform_config: Dict[str, Any]) -> None:
-    """Migrate additionalNodeLabels in-place to the aqa-tests label schema."""
+    """Migrate a (flattened) additionalNodeLabels in-place to the aqa-tests label schema."""
     anl = platform_config.get("additionalNodeLabels")
-    if anl is None:
-        return
     if isinstance(anl, str):
         platform_config["additionalNodeLabels"] = migrate_label_tokens(anl)
-    elif isinstance(anl, dict):
-        platform_config["additionalNodeLabels"] = {
-            variant: migrate_label_tokens(val) for variant, val in anl.items()
-        }
 
 
 # Default agent label template per stageId.
 # Keys match the "id" fields in scripts/stages/pipeline-stages.json exactly.
 # Stages not listed here default to "ci.role.worker".
 # Placeholders {os} and {arch} are resolved at runtime to sw.os.* / hw.arch.*
-# schema tokens by load-jenkins-json-config.py.
+# schema tokens by load-jenkins-json-config.py.  {additionalNodeLabels} is
+# replaced with the platform's additionalNodeLabels (removed when empty).
 _STAGE_AGENT_LABEL_DEFAULTS: Dict[str, str] = {
-    "01-initialize": "ci.role.worker",
-    "02-build": "ci.role.build&&sw.os.{os}&&hw.arch.{arch}",
-    "03-internal-code-sign": "eclipse-codesign",
-    "04-assemble-images": "ci.role.build&&sw.os.{os}&&hw.arch.{arch}",
-    "06-post-build-code-sign": "ci.role.worker",
-    "07-installer": "ci.role.build&&sw.os.{os}&&hw.arch.{arch}",
-    "08-code-sign-installer": "ci.role.worker",
-    "09-sbom-sign": "ci.role.worker",
-    "10-digital-artifact-sign": "ci.role.worker",
-    "11-verify-signing": "ci.role.worker",
-    "12-validate-sbom": "ci.role.build&&sw.os.{os}&&hw.arch.{arch}",
-    "13-smoke-tests": "ci.role.build&&sw.os.{os}&&hw.arch.{arch}",
-    "14-aqa-tests": "ci.role.build&&hw.arch.{arch}",
-    "15-tck-tests": "ci.role.build&&hw.arch.{arch}",
-    "16-publish": "ci.role.worker",
-    "20-reproducible-compare": "ci.role.build&&sw.os.{os}&&hw.arch.{arch}",
+    "010-initialize": "ci.role.worker",
+    "020-build": "ci.role.build&&sw.os.{os}&&hw.arch.{arch}&&{additionalNodeLabels}",
+    "030-internal-code-sign": "eclipse-codesign",
+    "040-assemble-images": "ci.role.build&&sw.os.{os}&&hw.arch.{arch}",
+    "060-post-build-code-sign": "ci.role.worker",
+    "070-installer": "ci.role.build&&sw.os.{os}&&hw.arch.{arch}",
+    "080-code-sign-installer": "ci.role.worker",
+    "090-sbom-sign": "ci.role.worker",
+    "100-digital-artifact-sign": "ci.role.worker",
+    "110-verify-signing": "ci.role.worker",
+    "120-validate-sbom": "ci.role.build&&sw.os.{os}&&hw.arch.{arch}",
+    "130-smoke-tests": "ci.role.test&&sw.os.{os}&&hw.arch.{arch}",
+    "140-aqa-tests": "ci.role.test&&hw.arch.{arch}",
+    "150-tck-tests": "ci.role.test&&hw.arch.{arch}",
+    "190-publish": "ci.role.worker",
+    "200-reproducible-compare": "ci.role.build&&sw.os.{os}&&hw.arch.{arch}",
 }
 
+# Default Jenkins root folder under which the seed job creates all pipeline
+# folders/jobs.  Adjust in the generated jenkins_job_config.json if needed.
+_DEFAULT_PIPELINE_BASE_FOLDER = "Adoptium_Pipelines"
 
-def generate_jenkins_job_config(pipeline_base_folder: str = "") -> Dict[str, Any]:
+
+def generate_jenkins_job_config(variant: str) -> Dict[str, Any]:
     """Generate jenkins_job_config.json — Jenkins-specific configuration.
 
     stageAgentLabels keys are derived from scripts/stages/pipeline-stages.json
@@ -427,10 +454,10 @@ def generate_jenkins_job_config(pipeline_base_folder: str = "") -> Dict[str, Any
     expect.  Any stage present in the registry but absent from
     _STAGE_AGENT_LABEL_DEFAULTS receives 'ci.role.worker' as a safe default.
 
-    Args:
-        pipeline_base_folder: Optional Jenkins folder path under which all
-            generated jobs and views will be placed (e.g. "MyOrg/OpenJDK").
-            Empty string means Jenkins root (the default).
+    jobConfiguration is now per-deployment (not a top-level key).  The migration
+    tool emits a skeleton with a single "release" deployment so that the generated
+    file is immediately valid under the new schema.  Add further deployments
+    (e.g. "beta") manually after generation, each with its own jobConfiguration.
     """
     stages = load_pipeline_stages()
     stage_agent_labels: Dict[str, str] = {"__any__": "ci.role.worker"}
@@ -440,20 +467,11 @@ def generate_jenkins_job_config(pipeline_base_folder: str = "") -> Dict[str, Any
             stage_id, "ci.role.worker"
         )
 
-    config: Dict[str, Any] = {
-        "jenkinsfilePath": "ci/jenkins/Jenkinsfile.declarative",
-        "pipelineTimeoutHours": 8,
-        "activeNodeTimeoutMinutes": 10,
-    }
-
-    # Only emit pipelineBaseFolder when explicitly provided — omitting it is
-    # equivalent to the Jenkins root and avoids confusing blank fields.
-    if pipeline_base_folder:
-        config["pipelineBaseFolder"] = pipeline_base_folder
-
-    config["jobConfiguration"] = {
+    # Skeleton jobConfiguration placed inside the deployment entry.
+    # Copy and adjust per deployment before committing the generated file.
+    skeleton_job_configuration: Dict[str, Any] = {
         "defaultParameters": {
-            "VARIANT": "temurin",
+            "VARIANT": variant,
             "CLEAN_WORKSPACE_AFTER_STAGE": True,
             "CREATE_SBOM": True,
             "RUN_TESTS": True,
@@ -461,6 +479,7 @@ def generate_jenkins_job_config(pipeline_base_folder: str = "") -> Dict[str, Any
             "SIGN_ARTIFACTS": True,
             "PUBLISH_ARTIFACTS": False,
             "RUN_REPRODUCIBLE_COMPARE": False,
+            "RELEASE_TYPE": "RELEASE",
         },
         "logRotation": {
             "daysToKeep": 30,
@@ -469,7 +488,21 @@ def generate_jenkins_job_config(pipeline_base_folder: str = "") -> Dict[str, Any
             "artifactNumToKeep": 10,
         },
     }
-    config["stageAgentLabels"] = stage_agent_labels
+
+    config: Dict[str, Any] = {
+        "pipelineBaseFolder": _DEFAULT_PIPELINE_BASE_FOLDER,
+        "jenkinsfilePath": "ci/jenkins/Jenkinsfile.declarative",
+        "pipelineTimeoutHours": 8,
+        "stageAgentLabels": stage_agent_labels,
+        "deployments": [
+            {
+                "name": "release",
+                "folder": "release",
+                "description": "Production release pipeline",
+                "jobConfiguration": skeleton_job_configuration,
+            }
+        ],
+    }
     return config
 
 
@@ -481,18 +514,13 @@ def main():
 Examples:
   # Convert all configs and generate jenkins_job_config.json
   %(prog)s --source ../ci-jenkins-pipelines/pipelines/jobs/configurations \\
-           --output ../ci-temurin-config
-
-  # Place all generated jobs inside a Jenkins folder
-  %(prog)s --source ../ci-jenkins-pipelines/pipelines/jobs/configurations \\
-           --output ../ci-temurin-config \\
-           --pipeline-base-folder MyOrg/OpenJDK
+           --output ../ci-temurin-config --variant temurin
 
   # Dry run to preview
-  %(prog)s --source ./configs --output ./output --dry-run
+  %(prog)s --source ./configs --output ./output --variant temurin --dry-run
 
   # Verbose output
-  %(prog)s --source ./configs --output ./output --verbose
+  %(prog)s --source ./configs --output ./output --variant temurin --verbose
         """,
     )
 
@@ -513,6 +541,16 @@ Examples:
     )
 
     parser.add_argument(
+        "--variant",
+        required=True,
+        help=(
+            "Build variant to keep (e.g. temurin, hotspot, openj9).  Variant-keyed "
+            "properties are flattened to this variant's value; properties with no "
+            "value for it are dropped."
+        ),
+    )
+
+    parser.add_argument(
         "--dry-run",
         "-n",
         action="store_true",
@@ -528,17 +566,6 @@ Examples:
         "-f",
         action="store_true",
         help="Overwrite existing JSON files without prompting",
-    )
-
-    parser.add_argument(
-        "--pipeline-base-folder",
-        metavar="FOLDER",
-        default="",
-        help=(
-            "Jenkins folder path under which all generated jobs and views will "
-            "be placed (e.g. 'MyOrg/OpenJDK'). Written as pipelineBaseFolder in "
-            "jenkins_job_config.json. Omit to generate at the Jenkins root."
-        ),
     )
 
     args = parser.parse_args()
@@ -566,15 +593,18 @@ Examples:
                 print(f"Would use converter: {converter}")
                 print(f"Source: {args.source}")
                 print(f"Output: {args.output}")
-                if args.pipeline_base_folder:
-                    print(f"Pipeline base folder: {args.pipeline_base_folder}")
+                print(f"Variant: {args.variant}")
                 print()
                 print("Process:")
                 print("1. Convert Groovy files to JSON (temp directory)")
                 print("2. Remove 'u' suffix from filenames")
-                print("3. Move to configurations/ subdirectory")
-                print("4. Generate adoptium_pipeline_config.json")
-                print("5. Generate jenkins_job_config.json")
+                print(
+                    f"3. Flatten variant-keyed properties to '{args.variant}' "
+                    "(drop properties with no value for it)"
+                )
+                print("4. Move to configurations/ subdirectory")
+                print("5. Generate adoptium_pipeline_config.json")
+                print("6. Generate jenkins_job_config.json")
                 return 0
 
             # Step 1: Run the existing converter to temp directory
@@ -620,6 +650,8 @@ Examples:
             version_configs = []
             converted_files = list(temp_path.glob("*_pipeline_config.json"))
             failed_files = []
+            # (version, platform, property) for every dropped variant-keyed property
+            dropped_properties: List[tuple] = []
 
             for i, temp_file in enumerate(sorted(converted_files), 1):
                 # Extract version (remove 'u' suffix)
@@ -646,13 +678,20 @@ Examples:
                     # Rename platform keys to aqa-aligned {arch}_{os} convention
                     migrate_platform_keys(config)
 
-                    # Remove obsolete fields and migrate labels for each platform entry
-                    for platform_config in config.get(
+                    # Remove obsolete fields, flatten variant-keyed properties to
+                    # the requested variant, and migrate labels for each platform
+                    # entry.  Obsolete fields are removed first: they are dicts
+                    # but are not variant-keyed.
+                    for platform_name, platform_config in config.get(
                         "buildConfigurations", {}
-                    ).values():
+                    ).items():
                         platform_config.pop("test", None)
                         platform_config.pop("additionalTestParams", None)
                         platform_config.pop("additionalTestLabels", None)
+                        for dropped in flatten_variant_fields(
+                            platform_config, args.variant
+                        ):
+                            dropped_properties.append((version, platform_name, dropped))
                         migrate_additional_node_labels(platform_config)
                         _strip_create_sbom_from_build_args(platform_config)
 
@@ -688,6 +727,9 @@ Examples:
                         print(
                             "  Removed obsolete fields: test, additionalTestParams, additionalTestLabels"
                         )
+                        print(
+                            f"  Flattened variant-keyed properties to '{args.variant}'"
+                        )
                         print("  Migrated additionalNodeLabels to label schema tokens")
 
                 except json.JSONDecodeError as e:
@@ -707,7 +749,9 @@ Examples:
                 print()
                 print("Step 3: Generating adoptium_pipeline_config.json...")
 
-                adoptium_config = generate_adoptium_pipeline_config(version_configs)
+                adoptium_config = generate_adoptium_pipeline_config(
+                    version_configs, args.variant
+                )
                 adoptium_config_file = args.output / "adoptium_pipeline_config.json"
 
                 with open(adoptium_config_file, "w", encoding="utf-8") as f:
@@ -721,17 +765,13 @@ Examples:
                 print()
                 print("Step 4: Generating jenkins_job_config.json...")
 
-                jenkins_config = generate_jenkins_job_config(
-                    pipeline_base_folder=args.pipeline_base_folder,
-                )
+                jenkins_config = generate_jenkins_job_config(args.variant)
                 jenkins_config_file = args.output / "jenkins_job_config.json"
 
                 with open(jenkins_config_file, "w", encoding="utf-8") as f:
                     json.dump(jenkins_config, f, indent=2)
 
                 print(f"  Created: {jenkins_config_file.name}")
-                if args.pipeline_base_folder:
-                    print(f"  pipelineBaseFolder: {args.pipeline_base_folder}")
 
             # Print summary
             print()
@@ -741,6 +781,14 @@ Examples:
             print(f"Total files: {len(converted_files)}")
             print(f"Successful: {len(version_configs)}")
             print(f"Failed: {len(failed_files)}")
+            print(f"Variant: {args.variant}")
+            print(
+                f"Dropped properties (no '{args.variant}' or 'default' value): "
+                f"{len(dropped_properties)}"
+            )
+            if args.verbose:
+                for version, platform_name, prop in dropped_properties:
+                    print(f"  - {version} {platform_name}: {prop}")
             print()
 
             if failed_files:

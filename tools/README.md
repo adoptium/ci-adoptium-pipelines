@@ -23,16 +23,10 @@ migrate-groovy-pipeline-configs.py   ← top-level: run this
 **Usage**:
 
 ```bash
-# Basic migration (jobs created at the Jenkins root)
-python3 tools/migrate-groovy-pipeline-configs.py \
-    --source ~/workspace/ci-jenkins-pipelines/pipelines/jobs/configurations \
-    --output ~/workspace/ci-temurin-config
-
-# Place all generated jobs inside a Jenkins folder
 python3 tools/migrate-groovy-pipeline-configs.py \
     --source ~/workspace/ci-jenkins-pipelines/pipelines/jobs/configurations \
     --output ~/workspace/ci-temurin-config \
-    --pipeline-base-folder MyOrg/OpenJDK
+    --variant temurin
 ```
 
 **Options**:
@@ -41,7 +35,7 @@ python3 tools/migrate-groovy-pipeline-configs.py \
 |---|---|
 | `--source` / `-s` | Source directory containing `*_pipeline_config.groovy` files (required) |
 | `--output` / `-o` | Output directory — receives `jenkins_job_config.json` and `configurations/*.json` (required) |
-| `--pipeline-base-folder FOLDER` | Jenkins folder path under which all generated jobs and views will be placed (e.g. `MyOrg/OpenJDK`). Written as `pipelineBaseFolder` in `jenkins_job_config.json`. Omit to generate at the Jenkins root. |
+| `--variant` | Build variant to keep, e.g. `temurin`, `hotspot`, `openj9` (required). Variant-keyed properties are flattened to this variant — see below |
 | `--dry-run` / `-n` | Preview what would be converted without writing files |
 | `--verbose` / `-v` | Show detailed conversion output |
 | `--force` / `-f` | Overwrite existing JSON files |
@@ -50,9 +44,25 @@ python3 tools/migrate-groovy-pipeline-configs.py \
 
 1. Delegates file conversion to `batch-convert-groovy-configs.py`
 1. Renames output files — strips `u` suffix (`jdk21u_pipeline_config.groovy` → `configurations/jdk21_pipeline_config.json`)
+1. Flattens variant-keyed properties to the `--variant` value (see [Variant flattening](#variant-flattening))
 1. Checks source directory for `jdkNNu.groovy` / `jdkNN.groovy` and reads `disableJob = true` to set `enabled` flags
 1. Generates `adoptium_pipeline_config.json` with `activeJdkVersions`, build defaults, and repository references
 1. Generates `jenkins_job_config.json` with Jenkins-specific pipeline settings
+
+#### Variant flattening
+
+Each vendor has its own configuration repository, so a generated `jdkNN_pipeline_config.json` holds values for exactly one variant, as plain `"property": value` pairs. Any platform property whose legacy value is a variant map (`buildArgs`, `configureArgs`, `dockerFile`, `dockerImage`, `additionalNodeLabels`, `crossCompile`, …) is replaced by the value for `--variant`:
+
+| Legacy value | Result for `--variant temurin` |
+|---|---|
+| `"--foo"` (plain string) | `"--foo"` (unchanged) |
+| `{ "temurin": "--a", "openj9": "--b" }` | `"--a"` |
+| `{ "default": "--c", "openj9": "--b" }` | `"--c"` (`default` is used when the variant has no entry) |
+| `{ "openj9": "--b" }` | property dropped (no `temurin` or `default` entry) |
+
+The summary reports how many properties were dropped; `--verbose` lists them. The chosen variant is also written to `defaultVariant` in `adoptium_pipeline_config.json` and to the `VARIANT` default parameter in `jenkins_job_config.json`.
+
+The pipeline's `load-pipeline-config-json.py` fails with an error if a configuration still contains a variant map.
 
 **Generated `adoptium_pipeline_config.json` structure** (CI-agnostic):
 
@@ -71,7 +81,6 @@ python3 tools/migrate-groovy-pipeline-configs.py \
   "repository": {
     "url": "https://github.com/adoptium/ci-adoptium-pipelines.git",
     "branch": "main",
-    "credentialsId": "",
     "buildRepoUrl": "https://github.com/adoptium/temurin-build.git",
     "buildBranch": "master",
     "aqaRepoUrl": "https://github.com/adoptium/aqa-tests.git",
@@ -84,42 +93,65 @@ python3 tools/migrate-groovy-pipeline-configs.py \
 
 ```json
 {
+  "pipelineBaseFolder": "Adoptium_Pipelines",
   "jenkinsfilePath": "ci/jenkins/Jenkinsfile.declarative",
   "pipelineTimeoutHours": 8,
-  "activeNodeTimeoutMinutes": 10,
-  "jobConfiguration": {
-    "defaultParameters": {
-      "VARIANT": "temurin",
-      "CLEAN_WORKSPACE_AFTER_STAGE": true,
-      "RUN_TESTS": true,
-      "ENABLE_INSTALLERS": true,
-      "SIGN_ARTIFACTS": true,
-      "PUBLISH_ARTIFACTS": false,
-      "RUN_REPRODUCIBLE_COMPARE": false
-    },
-    "logRotation": {
-      "daysToKeep": 30,
-      "numToKeep": 50,
-      "artifactDaysToKeep": 7,
-      "artifactNumToKeep": 10
-    }
+  "stageAgentLabels": {
+    "020-build": "ci.role.build&&sw.os.{os}&&hw.arch.{arch}&&{additionalNodeLabels}",
+    "130-smoke-tests": "ci.role.test&&sw.os.{os}&&hw.arch.{arch}",
+    "...": "..."
   },
-  "stageAgentLabels": { "...": "..." }
+  "deployments": [
+    {
+      "name": "release",
+      "folder": "release",
+      "description": "Production release pipeline",
+      "jobConfiguration": {
+        "defaultParameters": {
+          "VARIANT": "temurin",
+          "CLEAN_WORKSPACE_AFTER_STAGE": true,
+          "RUN_TESTS": true,
+          "ENABLE_INSTALLERS": true,
+          "SIGN_ARTIFACTS": true,
+          "PUBLISH_ARTIFACTS": false,
+          "RUN_REPRODUCIBLE_COMPARE": false,
+          "RELEASE_TYPE": "RELEASE"
+        },
+        "logRotation": {
+          "daysToKeep": 30,
+          "numToKeep": 50,
+          "artifactDaysToKeep": 7,
+          "artifactNumToKeep": 10
+        }
+      }
+    }
+  ]
 }
 ```
 
-When `--pipeline-base-folder` is supplied the field is inserted between `activeNodeTimeoutMinutes` and `jobConfiguration`:
+The generated file contains a single `release` deployment skeleton. Add the optional per-deployment `authorization` and `triggers` sections by hand after generation, for example:
 
 ```json
 {
-  "jenkinsfilePath": "ci/jenkins/Jenkinsfile.declarative",
-  "pipelineTimeoutHours": 8,
-  "activeNodeTimeoutMinutes": 10,
-  "pipelineBaseFolder": "MyOrg/OpenJDK",
+  "name": "release",
+  "folder": "release",
   "jobConfiguration": { "...": "..." },
-  "stageAgentLabels": { "...": "..." }
+  "authorization": {
+    "inheritParent": false,
+    "permissions": [
+      { "permission": "Job/Build", "grantee": "AdoptOpenJDK*build" },
+      { "permission": "Job/Read",  "grantee": "eclipse-temurin-bot" }
+    ]
+  },
+  "triggers": [
+    { "type": "detect-ga-tag", "cronSchedule": "H * * * *" }
+  ]
 }
 ```
+
+See [CONFIG_SCHEMA.md](../docs/CONFIG_SCHEMA.md) for the field reference and [TRIGGER_ARCHITECTURE.md](../docs/TRIGGER_ARCHITECTURE.md) for trigger types.
+
+`stageAgentLabels` templates support the placeholders `{os}`, `{arch}` and `{additionalNodeLabels}`. `{additionalNodeLabels}` is replaced with the platform's `additionalNodeLabels` value from `jdkNN_pipeline_config.json`; when the platform has none, the placeholder and its adjacent `&&` are removed.
 
 > **Note**: Both `adoptium_pipeline_config.json` and `jenkins_job_config.json` are generated as starting-point templates. Review and update `repository.url` and other site-specific values before committing. See [CODE_CONFIG_SEPARATION.md](../docs/CODE_CONFIG_SEPARATION.md) for the distinction between CI-agnostic and CI-specific config.
 
@@ -181,17 +213,11 @@ git clone https://github.com/adoptium/ci-jenkins-pipelines.git ~/workspace/ci-je
 ```bash
 python3 tools/migrate-groovy-pipeline-configs.py \
     --source ~/workspace/ci-jenkins-pipelines/pipelines/jobs/configurations \
-    --output ~/workspace/ci-temurin-config
-```
-
-To place all generated Jenkins jobs inside a folder (e.g. `MyOrg/OpenJDK`), add `--pipeline-base-folder`:
-
-```bash
-python3 tools/migrate-groovy-pipeline-configs.py \
-    --source ~/workspace/ci-jenkins-pipelines/pipelines/jobs/configurations \
     --output ~/workspace/ci-temurin-config \
-    --pipeline-base-folder MyOrg/OpenJDK
+    --variant temurin
 ```
+
+> **Placing jobs in a folder**: set the `PIPELINE_BASE_FOLDER` parameter on the seed job in Jenkins instead — this allows the same generated config to be deployed into multiple folders without re-running the migration tool.
 
 Expected output:
 
@@ -222,21 +248,22 @@ Generated files:
 
 ```bash
 # Inspect top-level config
-cat ~/workspace/ci-temurin-config/jenkins_job_config.json | jq .
+python3 -m json.tool ~/workspace/ci-temurin-config/jenkins_job_config.json
 
 # Inspect a version config
-cat ~/workspace/ci-temurin-config/configurations/jdk21_pipeline_config.json | jq .
+python3 -m json.tool ~/workspace/ci-temurin-config/configurations/jdk21_pipeline_config.json
 
 # Verify active versions list
-jq '.activeJdkVersions' ~/workspace/ci-temurin-config/jenkins_job_config.json
+python3 scripts/lib/json-utils.py get .activeJdkVersions ~/workspace/ci-temurin-config/jenkins_job_config.json
 ```
 
 Pay particular attention to:
 
 - Nested maps and lists (complex Groovy structures may need manual adjustment)
-- Variant-specific values (e.g. `buildArgs: [temurin: '...', hotspot: '...']` → `"buildArgs": {"temurin": "...", "hotspot": "..."}`)
+- Flattened variant values (e.g. `buildArgs: [temurin: '...', hotspot: '...']` → `"buildArgs": "..."` for the chosen `--variant`) and any properties dropped because the variant had no value
 - `enabled` flags — verify disabled versions are correctly set to `false`
-- `repository` block in `jenkins_job_config.json` — update `url`, `branch`, `credentialsId` for your org
+- `repository` block in `adoptium_pipeline_config.json` — update `url` and `branch` for your org
+- `pipelineRepoCredentialsId` / `configRepoCredentialsId` in `jenkins_credential_config.json` — set to your Jenkins credential ID if authentication is required (e.g. for private repos or to avoid GitHub API rate limits)
 
 ### Step 4 — Commit to the configuration repository
 
@@ -270,16 +297,29 @@ buildArgs: [
 ]
 ```
 
-Should produce:
+With `--variant temurin` should produce a flat value (`--create-sbom` is also stripped; it is controlled by the `CREATE_SBOM` stage parameter):
 
 ```json
-"buildArgs": {
-  "temurin": "--create-jre-image --create-sbom",
-  "hotspot": "--create-jre-image"
-}
+"buildArgs": "--create-jre-image"
 ```
 
 Verify this is correct in the output — if not, edit the JSON manually.
+
+### Missing `--variant`
+
+```text
+error: the following arguments are required: --variant
+```
+
+`--variant` is mandatory. Pass the variant this configuration repository builds, e.g. `--variant temurin`.
+
+### "Variant-keyed map" error at pipeline runtime
+
+```text
+ERROR: Property 'buildArgs' for platform 'x86-64_linux' is a variant-keyed map (temurin, hotspot) ...
+```
+
+The configuration file still contains a variant map. Re-run the migration tool with `--variant <variant>`, or replace the map with its single value.
 
 ### Version filename mismatch
 

@@ -55,6 +55,11 @@ Shared Groovy helpers loaded with `load()` at the start of each stage. These are
   1. No-op (stage skipped)
 - `.groovy` scripts receive the `config` map as their `call()` argument; `.sh` and `.py` scripts receive config via environment variables
 
+#### NodeAgentHelper.groovy
+
+- `withBuildAgent(body)` — dynamically allocates an agent node and, when `CONFIG_DOCKER_IMAGE` is configured, starts a scripted container (Docker or Podman) and sets `BUILD_CONTAINER_ID` for `StageScriptRunner`
+- Injects `-u <hostUid>:<hostGid>` (Docker) and `--userns keep-id:uid=<hostUid>,gid=<hostGid> -u <hostUid>:<hostGid>` (Podman) to execute build processes as the unprivileged host Jenkins agent user and maintain clean workspace file ownership
+
 ### job-dsl/
 
 Job DSL scripts that create and maintain all Jenkins jobs from code — no manual job configuration required.
@@ -97,6 +102,8 @@ Called by the launch pipeline (via `jobDsl()` step) to create or update a single
 1. Run the seed job with your configuration repository URL and branch
 
 The seed job creates all launch jobs. Running a launch job creates the platform build jobs.
+
+To keep the deployed jobs in step with the vendor config repository, enable **GitHub hook trigger for GITScm polling** and/or **Poll SCM** under **Build Triggers** on a seed job whose SCM is the vendor config repository (see the walkthrough in [docs/JOB_DSL_AUTOMATION.md](../../docs/JOB_DSL_AUTOMATION.md#step-2-create-the-pipeline-seed-job-in-jenkins)).
 
 See [docs/JOB_DSL_AUTOMATION.md](../../docs/JOB_DSL_AUTOMATION.md) for a complete walkthrough.
 
@@ -158,8 +165,8 @@ Optionally, vendor-specific stage overrides:
 ```text
 <config-repo>/
 └── vendor-scripts/
-    ├── 02-build.sh                    # Replaces scripts/stages/02-build.sh for this vendor
-    └── 10-digital-artifact-sign.sh   # Replaces scripts/stages/10-digital-artifact-sign.sh
+    ├── 020-build.sh                    # Replaces scripts/stages/020-build.sh for this vendor
+    └── 100-digital-artifact-sign.sh   # Replaces scripts/stages/100-digital-artifact-sign.sh
 ```
 
 ## Troubleshooting

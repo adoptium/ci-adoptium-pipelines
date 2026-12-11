@@ -28,7 +28,7 @@ The config repository is the single source of all externalized settings. It must
 │   ├── jdk21u_pipeline_config.json
 │   └── ...
 └── vendor-scripts/                        # Optional vendor-specific stage overrides
-    ├── 02-build.sh                        # Overrides scripts/stages/02-build.sh
+    ├── 020-build.sh                        # Overrides scripts/stages/020-build.sh
     └── ...
 ```
 
@@ -66,7 +66,6 @@ This is the top-level config file that glues everything together. It tells the s
   "repository": {
     "url": "https://github.com/adoptium/ci-adoptium-pipelines.git",
     "branch": "main",
-    "credentialsId": "",
     "buildRepoUrl": "https://github.com/adoptium/temurin-build.git",
     "buildBranch": "master",
     "aqaRepoUrl": "https://github.com/adoptium/aqa-tests.git",
@@ -93,55 +92,77 @@ This is the top-level config file that glues everything together. It tells the s
 
 Contains two distinct groups of settings:
 
-- **Job-creation settings** (`jenkinsfilePath`, `pipelineTimeoutHours`, `activeNodeTimeoutMinutes`, `pipelineBaseFolder`, `jobConfiguration`) — used by the seed job and launch job to configure Jenkins job definitions. Not needed at build runtime.
-- **Agent-selection settings** (`stageAgentLabels`) — used at build runtime to resolve which Jenkins node each pipeline stage runs on. Keys are **stage IDs** (from `pipeline-stages.json`), not display labels. The `{os}` and `{arch}` placeholders are substituted with `sw.os.*` / `hw.arch.*` schema label tokens derived from the platform's `os` and `arch` fields. The special key `__any__` provides the fallback label used for any stage whose ID is not explicitly listed.
+- **Job-creation settings** (`jenkinsfilePath`, `pipelineTimeoutHours`, `deployments[].jobConfiguration`) — used by the seed job and launch job to configure Jenkins job definitions. Not needed at build runtime.
+- **Agent-selection settings** (`stageAgentLabels`) — used at build runtime to resolve which Jenkins node each pipeline stage runs on. Keys are **stage IDs** (from `pipeline-stages.json`), not display labels. The `{os}` and `{arch}` placeholders are substituted with `sw.os.*` / `hw.arch.*` schema label tokens derived from the platform's `os` and `arch` fields; `{additionalNodeLabels}` is substituted with the platform's `additionalNodeLabels` (and removed, with its adjacent `&&`, when the platform has none). The special key `__any__` provides the fallback label used for any stage whose ID is not explicitly listed.
+
+`jobConfiguration` (containing `defaultParameters` and `logRotation`) lives inside each deployment entry — not at the top level. Each deployment declares its own complete set of defaults so that, for example, a `release` deployment can retain artifacts for 250 days while a `beta` deployment keeps only 2 builds' worth.
 
 **Example structure**:
 
 ```json
 {
+  "pipelineBaseFolder": "Adoptium_Pipelines",
   "jenkinsfilePath": "ci/jenkins/Jenkinsfile.declarative",
   "pipelineTimeoutHours": 8,
-  "activeNodeTimeoutMinutes": 10,
   "stageAgentLabels": {
     "__any__":               "ci.role.worker",
-    "01-initialize":         "ci.role.worker",
-    "02-build":              "ci.role.build&&sw.os.{os}&&hw.arch.{arch}",
-    "03-internal-code-sign": "eclipse-codesign",
-    "04-assemble-images":    "ci.role.build&&sw.os.{os}&&hw.arch.{arch}",
-    "06-post-build-code-sign": "ci.role.worker",
-    "07-installer":          "ci.role.build&&sw.os.{os}&&hw.arch.{arch}",
-    "08-code-sign-installer": "ci.role.worker",
-    "09-sbom-sign":          "ci.role.worker",
-    "10-digital-artifact-sign": "ci.role.worker",
-    "11-verify-signing":     "ci.role.worker",
-    "12-validate-sbom":      "ci.role.build&&sw.os.{os}&&hw.arch.{arch}",
-    "13-smoke-tests":        "ci.role.build&&sw.os.{os}&&hw.arch.{arch}",
-    "14-aqa-tests":          "ci.role.build&&hw.arch.{arch}",
-    "15-tck-tests":          "ci.role.build&&hw.arch.{arch}",
-    "16-publish":            "ci.role.worker",
-    "20-reproducible-compare": "ci.role.build&&sw.os.{os}&&hw.arch.{arch}"
+    "010-initialize":         "ci.role.worker",
+    "020-build":              "ci.role.build&&sw.os.{os}&&hw.arch.{arch}&&{additionalNodeLabels}",
+    "030-internal-code-sign": "eclipse-codesign",
+    "040-assemble-images":    "ci.role.build&&sw.os.{os}&&hw.arch.{arch}",
+    "060-post-build-code-sign": "ci.role.worker",
+    "070-installer":          "ci.role.build&&sw.os.{os}&&hw.arch.{arch}",
+    "080-code-sign-installer": "ci.role.worker",
+    "090-sbom-sign":          "ci.role.worker",
+    "100-digital-artifact-sign": "ci.role.worker",
+    "110-verify-signing":     "ci.role.worker",
+    "120-validate-sbom":      "ci.role.build&&sw.os.{os}&&hw.arch.{arch}",
+    "130-smoke-tests":        "ci.role.test&&sw.os.{os}&&hw.arch.{arch}",
+    "140-aqa-tests":          "ci.role.test&&hw.arch.{arch}",
+    "150-tck-tests":          "ci.role.test&&hw.arch.{arch}",
+    "190-publish":            "ci.role.worker",
+    "200-reproducible-compare": "ci.role.build&&sw.os.{os}&&hw.arch.{arch}"
   },
-  "jobConfiguration": {
-    "defaultParameters": {
-      "VARIANT": "temurin",
-      "CLEAN_WORKSPACE_AFTER_STAGE": true,
-      "CREATE_SBOM": true,
-      "RUN_TESTS": true,
-      "ENABLE_INSTALLERS": true,
-      "SIGN_ARTIFACTS": true,
-      "PUBLISH_ARTIFACTS": false,
-      "RUN_REPRODUCIBLE_COMPARE": false
-    },
-    "logRotation": {
-      "daysToKeep": 30,
-      "numToKeep": 50,
-      "artifactDaysToKeep": 7,
-      "artifactNumToKeep": 10
+  "deployments": [
+    {
+      "name": "release",
+      "folder": "release",
+      "jobConfiguration": {
+        "defaultParameters": {
+          "VARIANT": "temurin",
+          "CLEAN_WORKSPACE_AFTER_STAGE": true,
+          "CREATE_SBOM": true,
+          "RUN_TESTS": true,
+          "ENABLE_INSTALLERS": true,
+          "SIGN_ARTIFACTS": true,
+          "PUBLISH_ARTIFACTS": true,
+          "RUN_REPRODUCIBLE_COMPARE": false,
+          "RELEASE_TYPE": "RELEASE"
+        },
+        "logRotation": {
+          "daysToKeep": 30,
+          "numToKeep": 50,
+          "artifactDaysToKeep": 7,
+          "artifactNumToKeep": 10
+        }
+      },
+      "authorization": {
+        "inheritParent": false,
+        "permissions": [
+          { "permission": "Job/Build",     "grantee": "AdoptOpenJDK*build" },
+          { "permission": "Job/Read",      "grantee": "AdoptOpenJDK*build" },
+          { "permission": "Job/Read",      "grantee": "eclipse-temurin-bot" }
+        ]
+      },
+      "triggers": [
+        { "type": "detect-ga-tag", "cronSchedule": "H * * * *" }
+      ]
     }
-  }
+  ]
 }
 ```
+
+`authorization` (folder ACLs; omit to inherit from the parent folder) and `triggers` (scheduled trigger jobs, each with its own `cronSchedule`) are optional per deployment and are consumed by the seed job only. See [CONFIG_SCHEMA.md](./CONFIG_SCHEMA.md) for the full field reference and [TRIGGER_ARCHITECTURE.md](./TRIGGER_ARCHITECTURE.md) for the available trigger types.
 
 **How it is loaded**:
 
@@ -205,33 +226,18 @@ The script extracts the entry for the requested platform key (e.g. `aarch64_mac`
 |---|---|---|
 | `os` | string | Operating system: `mac`, `linux`, `windows`, `aix`, `alpine-linux`, `solaris`, `zos` |
 | `arch` | string | Architecture: `aarch64`, `x64`, `x86-32`, `ppc64`, `ppc64le`, `s390x`, `arm`, `riscv64`, `sparcv9` |
-| `buildArgs` | string or object | Build arguments passed to `make-adopt-build-farm.sh` |
-| `configureArgs` | string or object | Arguments passed to OpenJDK `configure` |
-| `dockerImage` | string or object | Docker image to use for the build |
-| `dockerFile` | string or object | Custom Dockerfile path |
+| `buildArgs` | string | Build arguments passed to `make-adopt-build-farm.sh` |
+| `configureArgs` | string | Arguments passed to OpenJDK `configure` |
+| `dockerImage` | string | Docker image to use for the build |
+| `dockerFile` | string | Custom Dockerfile path |
 | `dockerRegistry` | string | Docker registry URL |
 | `dockerCredential` | string | Jenkins credential ID for the Docker registry |
 | `dockerArgs` | string | Additional arguments passed to `docker run` |
-| `additionalNodeLabels` | string or object | Extra Jenkins node labels ANDed onto the base label. Must use the `sw.*` / `hw.*` / `ci.*` schema (e.g. `sw.tool.xcode.15_0_1`, `sw.os.windows.2022&&sw.tool.vs.2022`) |
-| `additionalTestLabels` | string or object | Extra labels for test nodes |
+| `additionalNodeLabels` | string | Extra Jenkins node labels, added to stage agent labels via the `{additionalNodeLabels}` placeholder. Must use the `sw.*` / `hw.*` / `ci.*` schema (e.g. `sw.tool.xcode.15_0_1`, `sw.os.windows.2022&&sw.tool.vs.2022`) |
 | `additionalTestParams` | object | Extra parameters forwarded to the test stage |
 | `cleanWorkspaceAfterBuild` | boolean | Whether to clean the workspace after the build stage |
 
-Fields marked as "string or object" support **variant-specific values**: supply either a plain string (applies to all variants) or an object keyed by variant name:
-
-```json
-// Plain string — same value for all variants
-"buildArgs": "--create-jre-image"
-
-// Variant-specific — different value per variant; "default" is the fallback
-"buildArgs": {
-  "temurin": "--create-jre-image",
-  "hotspot": "--create-jre-image",
-  "default": "--create-jre-image"
-}
-```
-
-`load-pipeline-config-json.py` detects which form is used, extracts the value for the active variant, and falls back to `"default"` if the variant key is absent.
+All properties are flat `"property": value` pairs: each vendor config repository holds the configuration for a single variant.  Variant-keyed objects (e.g. `{ "temurin": "...", "openj9": "..." }`) are not supported — `load-pipeline-config-json.py` exits with an error if it finds one.  Convert legacy configs with `tools/migrate-groovy-pipeline-configs.py --variant <variant>`.
 
 ---
 
@@ -294,15 +300,15 @@ This file is Jenkins-specific and has no equivalent in the local runner. It is a
 {
   "stageAgentLabels": {
     "__any__":        "ci.role.worker",
-    "01-initialize":  "ci.role.worker",
-    "02-build":       "ci.role.build&&sw.os.{os}&&hw.arch.{arch}",
-    "13-smoke-tests": "ci.role.build&&sw.os.{os}&&hw.arch.{arch}"
+    "010-initialize":  "ci.role.worker",
+    "020-build":       "ci.role.build&&sw.os.{os}&&hw.arch.{arch}",
+    "130-smoke-tests": "ci.role.test&&sw.os.{os}&&hw.arch.{arch}"
   },
   "resolvedStageAgentLabels": {
     "__any__":        "ci.role.worker",
-    "01-initialize":  "ci.role.worker",
-    "02-build":       "ci.role.build&&sw.os.mac&&hw.arch.aarch64",
-    "13-smoke-tests": "ci.role.build&&sw.os.mac&&hw.arch.aarch64"
+    "010-initialize":  "ci.role.worker",
+    "020-build":       "ci.role.build&&sw.os.mac&&hw.arch.aarch64",
+    "130-smoke-tests": "ci.role.test&&sw.os.mac&&hw.arch.aarch64"
   },
   "buildNodeLabel": "ci.role.build&&sw.os.mac&&hw.arch.aarch64"
 }
@@ -494,13 +500,13 @@ Sensitive settings belong in the config repository:
 1. Verify the platform key uses the aqa-aligned `{arch}_{os}` format (e.g. `x86-64_linux`, not `x64Linux`).
 1. Add the missing platform entry to the config file.
 
-### Variant-specific value falls back unexpectedly
+### Variant-keyed map error
 
-`load-pipeline-config-json.py` logs a warning and falls back to `"default"` when the active variant key is absent from a variant-specific object. Add the missing key or set a `"default"` entry.
+```text
+ERROR: Property 'buildArgs' for platform 'x86-64_linux' is a variant-keyed map (temurin, hotspot) ...
+```
 
-### Mixed string/object format error
-
-Each field must consistently use either a plain string or a variant-keyed object across all platform entries. Mixing formats for the same field in different platform entries is not supported.
+The configuration still contains a variant map.  Re-run `tools/migrate-groovy-pipeline-configs.py --variant <variant>` or replace the map with its single value.
 
 ---
 
