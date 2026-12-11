@@ -243,7 +243,7 @@ main() {
 	if printf '%s\n' "${all_remote_tags}" |
 		grep -v '\^{}' |
 		tr -s '\t ' ' ' | cut -d' ' -f2 | sed 's|refs/tags/||' |
-		grep -qxF -- "${expected_mirror_tag}"; then
+		grep -xF -- "${expected_mirror_tag}" >/dev/null; then
 		scm_ref="${expected_mirror_tag}"
 	fi
 
