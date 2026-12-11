@@ -187,19 +187,14 @@ main() {
 	# or jdk8u492-b07, jdk8u492-b08) that share the GA commit.
 	log_info "Looking for upstream build tags at ${ga_commit_sha} with prefix '${version_prefix}'..."
 
-	# Collect tags at the GA commit: prefer annotated (^{}) derefs, fall back to lightweight.
+	# Collect all tags at the GA commit: both lightweight tags (which point
+	# directly at the commit) and annotated tags (whose peeled ^{} entry points
+	# at the commit). The GA tag and build tag may be of different kinds.
 	local tags_at_commit
 	tags_at_commit=$(echo "${all_remote_tags}" |
-		grep "${ga_commit_sha}" |
-		grep '\^{}' |
-		tr -s '\t ' ' ' | cut -d' ' -f2 | sed 's|refs/tags/||' | sed 's|\^{}||') || true
-
-	if [ -z "${tags_at_commit}" ]; then
-		tags_at_commit=$(echo "${all_remote_tags}" |
-			grep "${ga_commit_sha}" |
-			grep -v '\^{}' |
-			tr -s '\t ' ' ' | cut -d' ' -f2 | sed 's|refs/tags/||') || true
-	fi
+		grep "^${ga_commit_sha}" |
+		tr -s '\t ' ' ' | cut -d' ' -f2 | sed 's|refs/tags/||' | sed 's|\^{}$||' |
+		sort -u) || true
 
 	# Keep only tags that are the version prefix followed by "+" or "-b" and a
 	# build number (e.g. jdk-21.0.12.1+8, jdk8u492-b08). Anchoring on the build
