@@ -30,9 +30,9 @@
 #      sort by build number (after "+" for jdk9+, after "-b" for jdk8),
 #      and pick the highest.
 #      e.g. "jdk-21.0.12.1+7", "jdk-21.0.12.1+8" → "jdk-21.0.12.1+8"
-#   5. Search monitorRepo for a tag matching buildTagPattern that corresponds
-#      to that best upstream build tag.
-#      e.g. buildTagPattern "jdk-21\..+_adopt$" → resolves "jdk-21.0.12.1+8_adopt"
+#   5. Substitute that best upstream build tag for "{gaBuildTag}" in buildTagPattern to
+#      get the exact mirror build tag name, and check it exists on monitorRepo.
+#      e.g. buildTagPattern "{gaBuildTag}_adopt" → "jdk-21.0.12.1+8_adopt"
 #           (the suffix convention is vendor-defined via buildTagPattern)
 #
 # Deduplication (have we already triggered for this scmRef?) is NOT handled
@@ -55,8 +55,10 @@
 #                                  searched for the mirror build tag
 #   version          (required) — JDK version string, e.g. "jdk21"
 #   gaTagPattern     (optional) — ERE regex to match GA tags;      default: ".*-ga$"
-#   buildTagPattern  (optional) — ERE regex to match the mirror build tag;
-#                                  default derived from version by trigger-utils.py
+#   buildTagPattern  (optional) — mirror build tag name template; must contain
+#                                  "{gaBuildTag}", which is replaced by the upstream
+#                                  build tag. Not a regex — the result is
+#                                  matched exactly. default: "{gaBuildTag}_adopt"
 #
 # Outputs $TARGET_DIR/trigger-result.json:
 #   {
@@ -106,14 +108,20 @@ main() {
 		log_info "Using default gaTagPattern: ${ga_tag_pattern}"
 	fi
 
-	# buildTagPattern — use config value or derive default via trigger-utils.py
+	# buildTagPattern — exact mirror tag name template containing "{gaBuildTag}"
+	local tag_placeholder='{gaBuildTag}'
 	local build_tag_pattern
 	if build_tag_pattern=$(get_config_value "${cfg}" ".buildTagPattern" 2>/dev/null) &&
 		[ -n "${build_tag_pattern}" ]; then
 		log_info "Using configured buildTagPattern: ${build_tag_pattern}"
 	else
-		build_tag_pattern=$(${TRIGGER_UTILS} default-build-tag-pattern "${version}")
-		log_info "Using default buildTagPattern for ${version}: ${build_tag_pattern}"
+		build_tag_pattern="${tag_placeholder}_adopt"
+		log_info "Using default buildTagPattern: ${build_tag_pattern}"
+	fi
+
+	if [[ "${build_tag_pattern}" != *"${tag_placeholder}"* ]]; then
+		log_error "buildTagPattern '${build_tag_pattern}' must contain the '${tag_placeholder}' placeholder"
+		return 1
 	fi
 
 	local publish_name_map
@@ -193,14 +201,12 @@ main() {
 			tr -s '\t ' ' ' | cut -d' ' -f2 | sed 's|refs/tags/||') || true
 	fi
 
-	# Keep only tags that start with the version prefix followed by "+" or "-b",
-	# and exclude the -ga tag itself. Also exclude tags that already match
-	# buildTagPattern — those are mirror tags, not upstream build tags.
+	# Keep only tags that are the version prefix followed by "+" or "-b" and a
+	# build number (e.g. jdk-21.0.12.1+8, jdk8u492-b08). Anchoring on the build
+	# number excludes the -ga tag and any mirror tags with a suffix.
 	local upstream_build_tags
 	upstream_build_tags=$(printf '%s\n' "${tags_at_commit}" |
-		grep -E "^${version_prefix}([+]|-b)[0-9]" |
-		grep -v -- '-ga$' |
-		grep -vE "${build_tag_pattern}") || true
+		grep -E "^${version_prefix}([+]|-b)[0-9]+$") || true
 
 	if [ -z "${upstream_build_tags}" ]; then
 		log_warn "No upstream build tags with prefix '${version_prefix}' found at GA commit ${ga_commit_sha}"
@@ -227,23 +233,22 @@ main() {
 	fi
 	log_info "Best upstream build tag: ${best_upstream_tag}"
 
-	# Step 3c — find the mirror build tag in monitorRepo that matches
-	# buildTagPattern and corresponds to the best upstream build tag.
-	# The exact naming convention (e.g. suffix appended to the upstream tag)
-	# is vendor-defined via buildTagPattern in trigger-version-config.json.
-	# The mirror tag must start with the upstream tag and not continue with a
-	# digit, so that e.g. "jdk-21.0.1+1" does not match "jdk-21.0.1+12_adopt".
-	log_info "Looking for mirror build tag for '${best_upstream_tag}' matching '${build_tag_pattern}'..."
-	local scm_ref
-	scm_ref=$(printf '%s\n' "${all_remote_tags}" |
+	# Step 3c — substitute the best upstream build tag into buildTagPattern to
+	# get the exact mirror build tag name, then check it exists in monitorRepo.
+	# The naming convention (e.g. "_adopt" suffix) is vendor-defined via
+	# buildTagPattern in trigger-version-config.json.
+	local expected_mirror_tag="${build_tag_pattern//"${tag_placeholder}"/${best_upstream_tag}}"
+	log_info "Looking for mirror build tag '${expected_mirror_tag}'..."
+	local scm_ref=""
+	if printf '%s\n' "${all_remote_tags}" |
 		grep -v '\^{}' |
 		tr -s '\t ' ' ' | cut -d' ' -f2 | sed 's|refs/tags/||' |
-		grep -E "${build_tag_pattern}" |
-		awk -v p="${best_upstream_tag}" 'index($0, p) == 1 && substr($0, length(p) + 1, 1) !~ /[0-9]/' |
-		sort -V -r | head -1 | tr -d '\n') || true
+		grep -qxF -- "${expected_mirror_tag}"; then
+		scm_ref="${expected_mirror_tag}"
+	fi
 
 	if [ -z "${scm_ref}" ]; then
-		log_warn "No mirror build tag for '${best_upstream_tag}' matching '${build_tag_pattern}' found"
+		log_warn "No mirror build tag '${expected_mirror_tag}' found for '${best_upstream_tag}'"
 		log_warn "The mirror build tag may not have been applied yet"
 		${TRIGGER_UTILS} write-trigger-result "${TARGET_DIR}" \
 			"detected=false" "shouldTrigger=false" "scmRef=" \

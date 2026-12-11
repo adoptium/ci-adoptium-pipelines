@@ -40,7 +40,9 @@ derives the expected published release tag using `publishNameMap` and
 ### `detect-ga-tag`
 
 Detects the latest upstream GA tag matching `gaTagPattern` on `monitorRepo`,
-resolves the build tag at the same commit SHA matching `buildTagPattern`.
+finds the upstream build tag at the same commit SHA, then expands `buildTagPattern`
+(an exact tag-name template containing `{gaBuildTag}`, e.g. `{gaBuildTag}_adopt`) with it to
+get the mirror build tag, which must exist on `monitorRepo`.
 
 **Dedup policy:** guided by `"dedupBuildType": "NOT_ALREADY_BUILT"` in the trigger result. Handled entirely in `Jenkinsfile.trigger` — queries Jenkins build history for an existing completed or in-progress build with matching `SCM_REF`. `IN_PROGRESS` or `ALREADY_BUILT` → skip. `NOT_FOUND` → trigger. This covers the window between a completed private build and manual publish.
 
@@ -106,7 +108,7 @@ All trigger scripts (whether core or vendor-defined) are governed by the same un
 | Field | Used in | Required | Default when absent | Description |
 |---|---|---|---|---|
 | `monitorRepo` | all detect types | yes | — | Git repository URL to watch for tags |
-| `buildTagPattern` | `detect-build-tag-*`, `detect-ga-tag` | no | Version-derived (see below) | ERE regular expression to match/resolve the build tag |
+| `buildTagPattern` | `detect-build-tag-*`, `detect-ga-tag` | no | `detect-build-tag-*`: version-derived (see below); `detect-ga-tag`: `{gaBuildTag}_adopt` | `detect-build-tag-*`: ERE regular expression to match the build tag. `detect-ga-tag`: **not a regex** — exact tag-name template that must contain `{gaBuildTag}`, replaced by the upstream build tag found at the GA commit (e.g. `{gaBuildTag}_adopt` → `jdk-21.0.5+11_adopt`) |
 | `gaTagPattern` | `detect-ga-tag` | no | `.*-ga$` | ERE regular expression to match the GA tag |
 | `publishNameMap` | `detect-build-tag-*` | yes | — | `sed` expression: detected tag → publish name |
 | `targetReleaseTagMap` | `detect-build-tag-*` | yes | — | `sed` expression: publish name → release tag checked on `targetRepo` |
@@ -117,7 +119,7 @@ All trigger scripts (whether core or vendor-defined) are governed by the same un
 | `triggerParams` | all | no | `[]` / `{}` | Optional list of `{ name, value }` / `{ key, value }` objects or key-value map of static launch job parameters. Can be specified at the trigger level and/or version level. |
 | `enabled` | all | yes | — | Set `false` to disable this version without removing it |
 
-### `buildTagPattern` defaults
+### `buildTagPattern` defaults (`detect-build-tag-*`)
 
 When `buildTagPattern` is omitted, `trigger-utils.py default-build-tag-pattern` derives:
 
