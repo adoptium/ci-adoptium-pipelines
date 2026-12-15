@@ -444,9 +444,9 @@ _STAGE_AGENT_LABEL_DEFAULTS: Dict[str, str] = {
     "100-digital-artifact-sign": "ci.role.worker",
     "110-verify-signing": "ci.role.worker",
     "120-validate-sbom": "ci.role.build&&sw.os.{os}&&hw.arch.{arch}",
-    "130-smoke-tests": "ci.role.test&&sw.os.{os}&&hw.arch.{arch}",
-    "140-aqa-tests": "ci.role.test&&hw.arch.{arch}",
-    "150-tck-tests": "ci.role.test&&hw.arch.{arch}",
+    "130-smoke-tests": "ci.role.test&&sw.os.{os}&&hw.arch.{arch}&&{additionalTestLabels}",
+    "140-aqa-tests": "ci.role.test&&hw.arch.{arch}&&{additionalTestLabels}",
+    "150-tck-tests": "ci.role.test&&hw.arch.{arch}&&{additionalTestLabels}",
     "190-publish": "ci.role.worker",
     "200-reproducible-compare": "ci.role.build&&sw.os.{os}&&hw.arch.{arch}",
 }

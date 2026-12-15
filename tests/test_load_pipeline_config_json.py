@@ -99,11 +99,44 @@ class TestLoadPipelineConfigJson(unittest.TestCase):
             build_config["NODE_LABEL"], "ci.role.build&&sw.os.mac&&hw.arch.aarch64"
         )
 
+    def test_flat_config_exposes_additional_test_labels(self):
+        result, output = self._run(
+            {
+                "os": "aix",
+                "arch": "ppc64",
+                "additionalTestLabels": "sw.os.aix.7_2",
+            }
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        build_config = json.loads(output.read_text())["buildConfig"]
+        self.assertEqual(build_config["ADDITIONAL_TEST_LABELS"], "sw.os.aix.7_2")
+
+    def test_flat_config_exposes_additional_test_params(self):
+        result, output = self._run(
+            {
+                "os": "linux",
+                "arch": "x64",
+                "additionalTestParams": {
+                    "CLOUD_PROVIDER": "azure",
+                    "TIME_LIMIT": "30",
+                    "SPECIAL_FLAG": True,
+                },
+            }
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        build_config = json.loads(output.read_text())["buildConfig"]
+        self.assertEqual(
+            build_config["ADDITIONAL_TEST_PARAMS"],
+            {"CLOUD_PROVIDER": "azure", "TIME_LIMIT": "30", "SPECIAL_FLAG": True},
+        )
+
     def test_missing_additional_node_labels_is_empty(self):
         result, output = self._run({"os": "mac", "arch": "aarch64"})
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         build_config = json.loads(output.read_text())["buildConfig"]
         self.assertEqual(build_config["ADDITIONAL_NODE_LABELS"], "")
+        self.assertEqual(build_config["ADDITIONAL_TEST_LABELS"], "")
+        self.assertEqual(build_config["ADDITIONAL_TEST_PARAMS"], {})
 
     def test_variant_map_fails_hard(self):
         for field in (
@@ -112,6 +145,8 @@ class TestLoadPipelineConfigJson(unittest.TestCase):
             "dockerImage",
             "dockerFile",
             "additionalNodeLabels",
+            "additionalTestLabels",
+            "additionalTestParams",
         ):
             with self.subTest(field=field):
                 result, output = self._run(
