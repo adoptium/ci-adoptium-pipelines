@@ -101,6 +101,29 @@ class TestFlattenedHelpers(unittest.TestCase):
         mod.migrate_additional_node_labels(cfg)
         self.assertEqual(cfg, {"os": "linux"})
 
+    def test_additional_test_labels_migrated_after_flatten(self):
+        cfg = {"additionalTestLabels": {"temurin": "aix720", "openj9": "aix715"}}
+        mod.flatten_variant_fields(cfg, "temurin")
+        mod.migrate_additional_test_labels(cfg)
+        self.assertEqual(cfg["additionalTestLabels"], "sw.os.aix.7_2")
+
+    def test_additional_test_labels_negated_token(self):
+        cfg = {"additionalTestLabels": "!sw.os.osx.10_11&&!xcode15.0.1"}
+        mod.migrate_additional_test_labels(cfg)
+        self.assertEqual(
+            cfg["additionalTestLabels"], "!sw.os.osx.10_11&&!sw.tool.xcode.15_0_1"
+        )
+
+    def test_additional_test_params_flattened_not_dropped(self):
+        cfg = {
+            "additionalTestParams": {
+                "temurin": {"CLOUD_PROVIDER": "azure"},
+                "openj9": {"CLOUD_PROVIDER": "gha"},
+            }
+        }
+        mod.flatten_variant_fields(cfg, "temurin")
+        self.assertEqual(cfg, {"additionalTestParams": {"CLOUD_PROVIDER": "azure"}})
+
     def test_create_sbom_stripped_after_flatten(self):
         cfg = {"buildArgs": {"temurin": "--create-jre-image --create-sbom --foo"}}
         mod.flatten_variant_fields(cfg, "temurin")

@@ -389,6 +389,10 @@ def migrate_label_token(token: str) -> str:
     if not token:
         return token
 
+    # Negated token (e.g. '!sw.os.osx.10_11') — migrate the token, keep the '!'.
+    if token.startswith("!"):
+        return "!" + migrate_label_token(token[1:])
+
     # Already schema-compliant — pass through.
     if any(token.startswith(root) for root in _SCHEMA_ROOTS):
         return token
@@ -413,6 +417,13 @@ def migrate_additional_node_labels(platform_config: Dict[str, Any]) -> None:
     anl = platform_config.get("additionalNodeLabels")
     if isinstance(anl, str):
         platform_config["additionalNodeLabels"] = migrate_label_tokens(anl)
+
+
+def migrate_additional_test_labels(platform_config: Dict[str, Any]) -> None:
+    """Migrate a (flattened) additionalTestLabels in-place to the aqa-tests label schema."""
+    atl = platform_config.get("additionalTestLabels")
+    if isinstance(atl, str):
+        platform_config["additionalTestLabels"] = migrate_label_tokens(atl)
 
 
 # Default agent label template per stageId.
@@ -686,13 +697,12 @@ Examples:
                         "buildConfigurations", {}
                     ).items():
                         platform_config.pop("test", None)
-                        platform_config.pop("additionalTestParams", None)
-                        platform_config.pop("additionalTestLabels", None)
                         for dropped in flatten_variant_fields(
                             platform_config, args.variant
                         ):
                             dropped_properties.append((version, platform_name, dropped))
                         migrate_additional_node_labels(platform_config)
+                        migrate_additional_test_labels(platform_config)
                         _strip_create_sbom_from_build_args(platform_config)
 
                     # Check if the job is disabled in the jdkNN(u).groovy file
@@ -725,12 +735,13 @@ Examples:
                             "  Migrated platform keys to aqa-aligned <arch>_<os> convention"
                         )
                         print(
-                            "  Removed obsolete fields: test, additionalTestParams, additionalTestLabels"
+                            "  Removed obsolete field: test"
                         )
                         print(
                             f"  Flattened variant-keyed properties to '{args.variant}'"
                         )
                         print("  Migrated additionalNodeLabels to label schema tokens")
+                        print("  Migrated additionalTestLabels to label schema tokens")
 
                 except json.JSONDecodeError as e:
                     print(

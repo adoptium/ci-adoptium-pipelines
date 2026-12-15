@@ -234,6 +234,7 @@ The script extracts the entry for the requested platform key (e.g. `aarch64_mac`
 | `dockerCredential` | string | Jenkins credential ID for the Docker registry |
 | `dockerArgs` | string | Additional arguments passed to `docker run` |
 | `additionalNodeLabels` | string | Extra Jenkins node labels, added to stage agent labels via the `{additionalNodeLabels}` placeholder. Must use the `sw.*` / `hw.*` / `ci.*` schema (e.g. `sw.tool.xcode.15_0_1`, `sw.os.windows.2022&&sw.tool.vs.2022`) |
+| `additionalTestLabels` | string | Extra node labels for the test stages, in the `sw.*` / `hw.*` / `ci.*` schema. A token may be negated with a leading `!` (e.g. `!sw.os.osx.10_11`) |
 | `additionalTestParams` | object | Extra parameters forwarded to the test stage |
 | `cleanWorkspaceAfterBuild` | boolean | Whether to clean the workspace after the build stage |
 
