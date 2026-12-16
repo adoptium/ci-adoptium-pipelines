@@ -305,21 +305,9 @@ def load_configuration(args):
     additional_node_labels = get_flat_value(
         platform_config.get("additionalNodeLabels"), "additionalNodeLabels", platform_key
     )
-    additional_test_labels = get_flat_value(
-        platform_config.get("additionalTestLabels"), "additionalTestLabels", platform_key
+    additional_smoke_test_labels = get_flat_value(
+        platform_config.get("additionalSmokeTestLabels"), "additionalSmokeTestLabels", platform_key
     )
-    additional_test_params = platform_config.get("additionalTestParams", {})
-    if isinstance(additional_test_params, dict) and (
-        variant in additional_test_params
-        or any(isinstance(v, dict) for v in additional_test_params.values())
-    ):
-        print(
-            f"ERROR: Property 'additionalTestParams' for platform '{platform_key}' is a "
-            f"variant-keyed map. Convert the config with: tools/migrate-groovy-pipeline-configs.py "
-            f"--variant {variant}",
-            file=sys.stderr,
-        )
-        sys.exit(1)
     podman_args = platform_config.get("podmanArgs", "")
 
     # Build the fully-resolved Build-stage node label using a CI-agnostic default.
@@ -360,8 +348,7 @@ def load_configuration(args):
             "CONFIGURE_ARGS": configure_args or "",
             "NODE_LABEL": node_label,
             "ADDITIONAL_NODE_LABELS": additional_node_labels or "",
-            "ADDITIONAL_TEST_LABELS": additional_test_labels or "",
-            "ADDITIONAL_TEST_PARAMS": additional_test_params or {},
+            "ADDITIONAL_SMOKE_TEST_LABELS": additional_smoke_test_labels or "",
             "DOCKER_IMAGE": docker_image or "",
             "DOCKER_FILE": docker_file or "",
             "DOCKER_REGISTRY": platform_config.get("dockerRegistry", ""),
