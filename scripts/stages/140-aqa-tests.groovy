@@ -134,24 +134,6 @@ int call(Map config) {
         sdkUrl += " ${buildUrl}artifact/${buildOutputDir}/${sbomName}"
     }
 
-    // ── Extract additionalTestParams from config or pipeline-config.json ──────
-    Map additionalTestParams = [:]
-    if (config?.buildConfig?.ADDITIONAL_TEST_PARAMS instanceof Map) {
-        additionalTestParams = (Map) config.buildConfig.ADDITIONAL_TEST_PARAMS
-    } else if (config?.buildConfig?.additionalTestParams instanceof Map) {
-        additionalTestParams = (Map) config.buildConfig.additionalTestParams
-    } else if (env.CONFIG_FILE && fileExists(env.CONFIG_FILE)) {
-        try {
-            Map cfg = readJSON(file: env.CONFIG_FILE)
-            if (cfg?.buildConfig?.ADDITIONAL_TEST_PARAMS instanceof Map) {
-                additionalTestParams = (Map) cfg.buildConfig.ADDITIONAL_TEST_PARAMS
-            } else if (cfg?.buildConfig?.additionalTestParams instanceof Map) {
-                additionalTestParams = (Map) cfg.buildConfig.additionalTestParams
-            }
-        } catch (Exception ignored) {
-        }
-    }
-
     // ── Log resolved parameters ───────────────────────────────────────────────
     echo "=== AQA Test Stage ==="
     echo "  Job              : ${aqaJobName}"
@@ -161,11 +143,6 @@ int call(Map config) {
     echo "  PLATFORMS        : ${archOsList}"
     echo "  ADOPTOPENJDK_BRANCH: ${aqaBranch}"
     echo "  CUSTOMIZED_SDK_URL : ${sdkUrl}"
-    if (additionalTestParams) {
-        additionalTestParams.each { Object k, Object v ->
-            echo "  ${k} : ${v}"
-        }
-    }
 
     // ── Trigger AQA_Test_Pipeline (fire-and-forget) ───────────────────────────
     try {
@@ -182,20 +159,6 @@ int call(Map config) {
             string(name: 'PLATFORMS',             value: archOsList),
             string(name: 'PIPELINE_DISPLAY_NAME', value: displayName),
         ]
-
-        if (additionalTestParams) {
-            additionalTestParams.each { Object k, Object v ->
-                if (k != null && v != null) {
-                    String strVal = v.toString().trim()
-                    if (v instanceof Boolean || strVal.equalsIgnoreCase('true') || strVal.equalsIgnoreCase('false')) {
-                        boolean boolVal = (v instanceof Boolean) ? (Boolean) v : strVal.equalsIgnoreCase('true')
-                        aqaParams << booleanParam(name: k.toString(), value: boolVal)
-                    } else {
-                        aqaParams << string(name: k.toString(), value: strVal)
-                    }
-                }
-            }
-        }
 
         def aqaJob = build(
             job: aqaJobName,
