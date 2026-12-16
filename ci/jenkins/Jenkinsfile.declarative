@@ -274,18 +274,16 @@ String getStageLabel(String stageId) {
     // CONFIG_STAGE_AGENT_LABELS is populated by ConfigHelper.generateJenkinsConfig()
     // during the Initialize stage.  Labels are already fully resolved — no
     // further placeholder substitution is performed here.
+    String label = 'ci.role.worker'
     String labelsJson = env.CONFIG_STAGE_AGENT_LABELS
     if (labelsJson) {
         Map labels = new JsonSlurper().parseText(labelsJson)
-        String label = labels[stageId]
-        if (label) {
-            return label
+        if (labels[stageId]) {
+            label = labels[stageId]
         }
     }
-    // CONFIG_STAGE_AGENT_LABELS is not yet set when the Initialize stage agent
-    // block is evaluated (pipeline definition time, before any steps run).
-    // All vendor Jenkins instances are required to have agents matching 'ci.role.worker'.
-    return 'ci.role.worker'
+    echo "[getStageLabel] ${stageId}: agent label → '${label}'"
+    return label
 }
 
 // ============================================================================

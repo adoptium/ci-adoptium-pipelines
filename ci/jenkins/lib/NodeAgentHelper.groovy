@@ -304,6 +304,7 @@ void withBuildAgent(Closure setup = null, Closure body) {
     String nodeLabel = env.CONFIG_NODE_LABEL?.trim() ?: 'worker'
     String image     = env.CONFIG_DOCKER_IMAGE?.trim()
 
+    echo "[withBuildAgent] 020-build: node label → '${nodeLabel}'"
     node(nodeLabel) {
         if (!image) {
             if (setup) { setup() }
