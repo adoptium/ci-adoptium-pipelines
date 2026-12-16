@@ -34,6 +34,7 @@ mod = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(mod)
 
 BUILD_TEMPLATE = "ci.role.build&&sw.os.{os}&&hw.arch.{arch}&&{additionalNodeLabels}"
+SMOKE_TEST_TEMPLATE = "ci.role.test&&sw.os.{os}&&hw.arch.{arch}&&{additionalSmokeTestLabels}"
 
 
 class TestResolveLabel(unittest.TestCase):
@@ -97,6 +98,32 @@ class TestResolveLabel(unittest.TestCase):
         )
         self.assertEqual(label, "ci.role.test&&hw.arch.aarch64")
 
+    def test_additional_smoke_test_labels_appended(self):
+        label = mod._resolve_label(
+            SMOKE_TEST_TEMPLATE, "aix", "ppc64", "", "sw.os.aix.7_2"
+        )
+        self.assertEqual(
+            label, "ci.role.test&&sw.os.aix&&hw.arch.ppc64&&sw.os.aix.7_2"
+        )
+
+    def test_additional_smoke_test_labels_empty_removes_placeholder(self):
+        label = mod._resolve_label(SMOKE_TEST_TEMPLATE, "linux", "x64", "", "")
+        self.assertEqual(label, "ci.role.test&&sw.os.linux&&hw.arch.x86")
+
+    def test_both_node_and_smoke_test_labels_resolved_independently(self):
+        build_label = mod._resolve_label(
+            BUILD_TEMPLATE, "aix", "ppc64", "sw.tool.xlc.13", "sw.os.aix.7_2"
+        )
+        smoke_label = mod._resolve_label(
+            SMOKE_TEST_TEMPLATE, "aix", "ppc64", "sw.tool.xlc.13", "sw.os.aix.7_2"
+        )
+        self.assertEqual(
+            build_label, "ci.role.build&&sw.os.aix&&hw.arch.ppc64&&sw.tool.xlc.13"
+        )
+        self.assertEqual(
+            smoke_label, "ci.role.test&&sw.os.aix&&hw.arch.ppc64&&sw.os.aix.7_2"
+        )
+
 
 class TestGenerateJenkinsConfig(unittest.TestCase):
     def setUp(self):
@@ -121,12 +148,14 @@ class TestGenerateJenkinsConfig(unittest.TestCase):
             {
                 "__any__": "ci.role.worker",
                 "020-build": BUILD_TEMPLATE,
-                "130-smoke-tests": "ci.role.test&&sw.os.{os}&&hw.arch.{arch}",
+                "130-smoke-tests": "ci.role.test&&sw.os.{os}&&hw.arch.{arch}&&{additionalSmokeTestLabels}",
+                "140-aqa-tests": "ci.role.test&&hw.arch.{arch}",
             },
             {
                 "TARGET_OS": "mac",
                 "ARCHITECTURE": "aarch64",
                 "ADDITIONAL_NODE_LABELS": "sw.tool.xcode.15_0_1",
+                "ADDITIONAL_SMOKE_TEST_LABELS": "sw.os.osx.10_15_plus",
             },
         )
         resolved = result["resolvedStageAgentLabels"]
@@ -136,7 +165,12 @@ class TestGenerateJenkinsConfig(unittest.TestCase):
             "ci.role.build&&sw.os.mac&&hw.arch.aarch64&&sw.tool.xcode.15_0_1",
         )
         self.assertEqual(
-            resolved["130-smoke-tests"], "ci.role.test&&sw.os.mac&&hw.arch.aarch64"
+            resolved["130-smoke-tests"],
+            "ci.role.test&&sw.os.mac&&hw.arch.aarch64&&sw.os.osx.10_15_plus",
+        )
+        self.assertEqual(
+            resolved["140-aqa-tests"],
+            "ci.role.test&&hw.arch.aarch64",
         )
         self.assertEqual(result["buildNodeLabel"], resolved["020-build"])
 

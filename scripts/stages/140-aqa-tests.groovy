@@ -149,18 +149,20 @@ int call(Map config) {
         String displayName = "jdk${jdkVersion} : ${scmRef}${releaseAppendix} : ${archOsList}"
         echo "Triggering ${aqaJobName} : ${displayName}"
 
+        List aqaParams = [
+            string(name: 'SDK_RESOURCE',          value: 'customized'),
+            string(name: 'CUSTOMIZED_SDK_URL',    value: sdkUrl),
+            string(name: 'ADOPTOPENJDK_BRANCH',   value: aqaBranch),
+            string(name: 'JDK_VERSIONS',          value: jdkVersion),
+            string(name: 'BUILD_TYPE',            value: buildType),
+            string(name: 'VARIANT',               value: variant),
+            string(name: 'PLATFORMS',             value: archOsList),
+            string(name: 'PIPELINE_DISPLAY_NAME', value: displayName),
+        ]
+
         def aqaJob = build(
             job: aqaJobName,
-            parameters: [
-                string(name: 'SDK_RESOURCE',          value: 'customized'),
-                string(name: 'CUSTOMIZED_SDK_URL',    value: sdkUrl),
-                string(name: 'ADOPTOPENJDK_BRANCH',   value: aqaBranch),
-                string(name: 'JDK_VERSIONS',          value: jdkVersion),
-                string(name: 'BUILD_TYPE',            value: buildType),
-                string(name: 'VARIANT',               value: variant),
-                string(name: 'PLATFORMS',             value: archOsList),
-                string(name: 'PIPELINE_DISPLAY_NAME', value: displayName),
-            ],
+            parameters: aqaParams,
             wait:         false,
             waitForStart: true
         )

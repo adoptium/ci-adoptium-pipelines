@@ -95,14 +95,21 @@ _OS_SUFFIX = {
 #   }
 _ANY_SENTINEL = "__any__"
 
-# Placeholder replaced with the platform's additionalNodeLabels value from
-# jdkNN_pipeline_config.json (e.g. 'sw.tool.xcode.15_0_1').  When the platform
-# has no additionalNodeLabels the placeholder and its adjacent '&&' are removed.
+# Placeholders replaced with the platform's additionalNodeLabels / additionalSmokeTestLabels
+# values from jdkNN_pipeline_config.json. When the platform has no such labels,
+# the placeholder and its adjacent '&&' are removed.
 _ADDITIONAL_NODE_LABELS_PLACEHOLDER = "{additionalNodeLabels}"
+_ADDITIONAL_SMOKE_TEST_LABELS_PLACEHOLDER = "{additionalSmokeTestLabels}"
 
 
-def _resolve_label(template, target_os, architecture, additional_node_labels=""):
-    """Resolve {os}, {arch} and {additionalNodeLabels} placeholders in a label template.
+def _resolve_label(
+    template,
+    target_os,
+    architecture,
+    additional_node_labels="",
+    additional_smoke_test_labels="",
+):
+    """Resolve {os}, {arch}, {additionalNodeLabels} and {additionalSmokeTestLabels} placeholders in a label template.
 
     Replaces {os} with the sw.os suffix and {arch} with the hw.arch suffix
     so that templates like 'ci.role.build&&sw.os.{os}&&hw.arch.{arch}'
@@ -110,6 +117,7 @@ def _resolve_label(template, target_os, architecture, additional_node_labels="")
     result like 'sw.os.sw.os.linux'.
 
     {additionalNodeLabels} is replaced verbatim with additional_node_labels.
+    {additionalSmokeTestLabels} is replaced verbatim with additional_smoke_test_labels.
     If that value is empty the placeholder segment is dropped, so
     'ci.role.build&&{additionalNodeLabels}' becomes 'ci.role.build'.
 
@@ -124,15 +132,25 @@ def _resolve_label(template, target_os, architecture, additional_node_labels="")
     # placeholder together with its separator, with no dangling '&&'.
     segments = []
     for segment in label.split("&&"):
-        if segment.strip() == _ADDITIONAL_NODE_LABELS_PLACEHOLDER:
+        s = segment.strip()
+        if s == _ADDITIONAL_NODE_LABELS_PLACEHOLDER:
             if additional_node_labels:
                 segments.append(additional_node_labels)
+        elif s == _ADDITIONAL_SMOKE_TEST_LABELS_PLACEHOLDER:
+            if additional_smoke_test_labels:
+                segments.append(additional_smoke_test_labels)
         else:
-            segments.append(
+            replaced = (
                 segment.replace(
-                    _ADDITIONAL_NODE_LABELS_PLACEHOLDER, additional_node_labels or ""
+                    _ADDITIONAL_NODE_LABELS_PLACEHOLDER,
+                    additional_node_labels or "",
+                ).replace(
+                    _ADDITIONAL_SMOKE_TEST_LABELS_PLACEHOLDER,
+                    additional_smoke_test_labels or "",
                 )
             )
+            if replaced:
+                segments.append(replaced)
     return "&&".join(segments)
 
 
@@ -188,17 +206,23 @@ def generateJenkinsConfig(config_repo_path, pipeline_config_path, output_path):
     additional_node_labels = pipeline_config["buildConfig"].get(
         "ADDITIONAL_NODE_LABELS", ""
     )
+    additional_smoke_test_labels = pipeline_config["buildConfig"].get(
+        "ADDITIONAL_SMOKE_TEST_LABELS", ""
+    )
 
-    # Resolve {os}/{arch}/{additionalNodeLabels} placeholders.  {os}/{arch}
-    # become sw.os.* / hw.arch.* schema tokens.  The __any__ sentinel is passed
-    # through verbatim — it represents a generic agent label with no OS/arch
-    # binding.
+    # Resolve {os}/{arch}/{additionalNodeLabels}/{additionalSmokeTestLabels} placeholders.
+    # {os}/{arch} become sw.os.* / hw.arch.* schema tokens. The __any__ sentinel is passed
+    # through verbatim — it represents a generic agent label with no OS/arch binding.
     resolved = {
         stage: (
             template
             if stage == _ANY_SENTINEL
             else _resolve_label(
-                template, target_os, architecture, additional_node_labels
+                template,
+                target_os,
+                architecture,
+                additional_node_labels,
+                additional_smoke_test_labels,
             )
         )
         for stage, template in stage_agent_labels.items()

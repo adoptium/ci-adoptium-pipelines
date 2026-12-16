@@ -389,6 +389,10 @@ def migrate_label_token(token: str) -> str:
     if not token:
         return token
 
+    # Negated token (e.g. '!sw.os.osx.10_11') — migrate the token, keep the '!'.
+    if token.startswith("!"):
+        return "!" + migrate_label_token(token[1:])
+
     # Already schema-compliant — pass through.
     if any(token.startswith(root) for root in _SCHEMA_ROOTS):
         return token
@@ -415,6 +419,13 @@ def migrate_additional_node_labels(platform_config: Dict[str, Any]) -> None:
         platform_config["additionalNodeLabels"] = migrate_label_tokens(anl)
 
 
+def migrate_additional_smoke_test_labels(platform_config: Dict[str, Any]) -> None:
+    """Copy legacy additionalTestLabels value to additionalSmokeTestLabels in-place with label schema tokens."""
+    atl = platform_config.get("additionalTestLabels")
+    if isinstance(atl, str):
+        platform_config["additionalSmokeTestLabels"] = migrate_label_tokens(atl)
+
+
 # Default agent label template per stageId.
 # Keys match the "id" fields in scripts/stages/pipeline-stages.json exactly.
 # Stages not listed here default to "ci.role.worker".
@@ -433,7 +444,7 @@ _STAGE_AGENT_LABEL_DEFAULTS: Dict[str, str] = {
     "100-digital-artifact-sign": "ci.role.worker",
     "110-verify-signing": "ci.role.worker",
     "120-validate-sbom": "ci.role.build&&sw.os.{os}&&hw.arch.{arch}",
-    "130-smoke-tests": "ci.role.test&&sw.os.{os}&&hw.arch.{arch}",
+    "130-smoke-tests": "ci.role.test&&sw.os.{os}&&hw.arch.{arch}&&{additionalSmokeTestLabels}",
     "140-aqa-tests": "ci.role.test&&hw.arch.{arch}",
     "150-tck-tests": "ci.role.test&&hw.arch.{arch}",
     "190-publish": "ci.role.worker",
@@ -687,12 +698,12 @@ Examples:
                     ).items():
                         platform_config.pop("test", None)
                         platform_config.pop("additionalTestParams", None)
-                        platform_config.pop("additionalTestLabels", None)
                         for dropped in flatten_variant_fields(
                             platform_config, args.variant
                         ):
                             dropped_properties.append((version, platform_name, dropped))
                         migrate_additional_node_labels(platform_config)
+                        migrate_additional_smoke_test_labels(platform_config)
                         _strip_create_sbom_from_build_args(platform_config)
 
                     # Check if the job is disabled in the jdkNN(u).groovy file
@@ -725,12 +736,13 @@ Examples:
                             "  Migrated platform keys to aqa-aligned <arch>_<os> convention"
                         )
                         print(
-                            "  Removed obsolete fields: test, additionalTestParams, additionalTestLabels"
+                            "  Removed obsolete field: test"
                         )
                         print(
                             f"  Flattened variant-keyed properties to '{args.variant}'"
                         )
                         print("  Migrated additionalNodeLabels to label schema tokens")
+                        print("  Migrated additionalTestLabels to additionalSmokeTestLabels")
 
                 except json.JSONDecodeError as e:
                     print(
