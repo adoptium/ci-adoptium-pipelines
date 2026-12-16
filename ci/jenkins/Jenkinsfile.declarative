@@ -222,27 +222,43 @@ boolean stageConditionMet(String stageId) {
 }
 
 /**
- * Ensure all helper libraries are loaded. Called once per agent allocation.
+ * Load the helper library scripts from the workspace.
+ */
+void loadLibs() {
+    if (!fileExists('ci/jenkins/lib/PipelineHelper.groovy')) {
+        checkout scm
+    }
+    pipelineHelper   = load('ci/jenkins/lib/PipelineHelper.groovy')
+    stageRunner      = load('ci/jenkins/lib/StageScriptRunner.groovy')
+    configHelper     = load('ci/jenkins/lib/ConfigHelper.groovy')
+    nodeAgentHelper  = load('ci/jenkins/lib/NodeAgentHelper.groovy')
+    credentialHelper = load('ci/jenkins/lib/CredentialHelper.groovy')
+    stageRunner.setCredentialHelper(credentialHelper)
+}
+
+/**
+ * Ensure all helper libraries are loaded.
  *
  * pipelineHelper is null on a fresh build or a "Restart from Stage" where
- * Initialize was skipped. NODE_NAME cannot reliably detect whether a node is
- * currently allocated (Jenkins restores env vars from the prior build on
- * restart), so we always wrap the load in node(): stages with an allocated
- * agent reuse their executor; agent-none stages (e.g. Build) acquire a
- * temporary one just long enough to checkout and load.
+ * Initialize was skipped. If the current stage already has an allocated agent
+ * (e.g. Initialize or any stage with `agent { label ... }`), we load the libraries
+ * directly in the existing workspace to avoid allocating a second executor (which
+ * causes a deadlock when all executors on a node are occupied).
+ * For agent-none stages (e.g. Build), attempting to load without a workspace
+ * will throw an exception, in which case we acquire a temporary node just long
+ * enough to checkout and load.
  */
 void ensureLibsLoaded(String stageId) {
     if (pipelineHelper != null) {
         return
     }
-    node(getStageLabel(stageId)) {
-        checkout scm
-        pipelineHelper  = load('ci/jenkins/lib/PipelineHelper.groovy')
-        stageRunner     = load('ci/jenkins/lib/StageScriptRunner.groovy')
-        configHelper    = load('ci/jenkins/lib/ConfigHelper.groovy')
-        nodeAgentHelper = load('ci/jenkins/lib/NodeAgentHelper.groovy')
-        credentialHelper = load('ci/jenkins/lib/CredentialHelper.groovy')
-        stageRunner.setCredentialHelper(credentialHelper)
+    try {
+        loadLibs()
+    } catch (Exception ignored) {
+        node(getStageLabel(stageId)) {
+            checkout scm
+            loadLibs()
+        }
     }
 }
 
