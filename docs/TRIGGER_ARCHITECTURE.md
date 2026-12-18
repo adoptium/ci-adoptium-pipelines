@@ -57,6 +57,43 @@ All trigger scripts (whether core or vendor-defined) are governed by the same un
 
 ---
 
+## Launch job parameters: deployment defaults plus overrides
+
+A trigger does **not** build a full parameter set for the launch job
+(`Build_openjdk<N>_launch`). `triggerLaunchJob()` in
+[`ci/jenkins/Jenkinsfile.trigger`](../ci/jenkins/Jenkinsfile.trigger) calls
+`build()` with only a small set of **overrides**. Every other parameter takes the
+**default baked into the launch job** for that deployment.
+
+| Source | Parameters | Where it is defined |
+|---|---|---|
+| **Deployment defaults** (baked in when the seed job generates the launch job) | All stage parameters, e.g. `RUN_TESTS`, `ENABLE_TCK`, `CREATE_SBOM`, `SIGN_ARTIFACTS`, `PUBLISH_ARTIFACTS`, `ENABLE_INSTALLERS`, `VARIANT`, `CLEAN_WORKSPACE_AFTER_STAGE` | `jobConfiguration.defaultParameters` of the deployment in `jenkins_job_config.json`. A parameter not listed there falls back to the `default` in its stage's `<stage>.params.json` |
+| **Trigger overrides** (sent on every trigger run) | `GROUP_UID`, `RELEASE_TYPE`, `PLATFORMS` | Computed by the trigger |
+| **Trigger overrides** (sent only when applicable) | `SCM_REF`, `OVERRIDE_PUBLISH_NAME` | Present in the trigger script's `trigger-result.json` |
+| **Trigger overrides** (sent only when suppressed) | `RUN_TESTS=false`, `ENABLE_TCK=false` | `suppressTestingConditions` of the version entry (see below) |
+| **Trigger overrides** (static) | Any `name`/`value` pair | `triggerParams` at trigger and/or version level. If a name matches another override, the `triggerParams` value wins |
+
+Consequences:
+
+- Changing a default for triggered builds (for example enabling `ENABLE_TCK`) is
+  done in the deployment's `jobConfiguration.defaultParameters` in
+  `jenkins_job_config.json`, **not** in `trigger_config.json`. The seed job must
+  be re-run for it to take effect, because defaults are baked in at job-generation
+  time.
+- A trigger can only turn `RUN_TESTS` / `ENABLE_TCK` **off**. It never sends
+  `true`; it either sends `false` (suppressed) or sends nothing and the deployment
+  default applies.
+- `RUN_TESTS` and `ENABLE_TCK` are deliberately not sent unless suppressed. Jenkins
+  lists explicitly passed parameters outside their declared group, so sending them
+  every time would move them out of the "Stage Selections" group in the build
+  sidebar.
+- The trigger logs the exact overrides it sends, for example:
+  `Triggering <job> with its default launch parameters, overridden by: [GROUP_UID=..., RELEASE_TYPE=WEEKLY, PLATFORMS=all, ENABLE_TCK=false, SCM_REF=...]`.
+  Anything not listed in that line comes from the deployment defaults.
+
+---
+
+
 ## `trigger_config.json` Schema
 
 ```json
