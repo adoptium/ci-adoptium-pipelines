@@ -436,7 +436,8 @@ Map parseTriggerParams(Object raw) {
  *                            otherwise "all"
  *   SCM_REF                — when provided by the trigger script
  *   OVERRIDE_PUBLISH_NAME  — when provided by the trigger script
- *   RUN_TESTS              — false when suppressTestingConditions resolves to "TESTS"
+ *   RUN_TESTS              — only sent (as false) when suppressTestingConditions
+ *                            resolves to "TESTS"; otherwise the default is kept
  *   ENABLE_TCK             — only sent (as false) when suppressTestingConditions
  *                            resolves to "TCK"; otherwise the default is kept
  *   triggerParams          — static parameters configured at trigger or version level
@@ -460,11 +461,8 @@ void triggerLaunchJob(String launchJobBase, String jdkVersion, Map deploymentDef
     Map effectiveParams = [:] + deploymentDefaults
     effectiveParams['RELEASE_TYPE'] = releaseType
     String suppression = evaluateSuppression(versionConfig, effectiveParams)
-    boolean enableTesting = deploymentDefaults.getOrDefault('RUN_TESTS', true) as boolean
-    if (suppression == 'TESTS') {
-        enableTesting = false
-    }
-    boolean suppressTck = (suppression == 'TCK')
+    boolean suppressTests = (suppression == 'TESTS')
+    boolean suppressTck   = (suppression == 'TCK')
     String platforms = resolvePlatforms(versionConfig)
 
     // Build a deterministic, human-readable GROUP_UID that encodes the trigger
@@ -472,28 +470,36 @@ void triggerLaunchJob(String launchJobBase, String jdkVersion, Map deploymentDef
     // See docs/TRIGGER_ARCHITECTURE.md §"GROUP_UID for trigger-launched builds".
     String groupId = buildTriggerGroupId(triggerType, jdkVersion, triggerResult.scmRef as String)
 
-    // Send only the values that vary per trigger run.  All other parameters
-    // retain their baked-in defaults, preserving declared order and grouping.
-    List jobParams = [
-        string(name: 'GROUP_UID',    value: groupId),
-        string(name: 'RELEASE_TYPE', value: releaseType),
-        string(name: 'PLATFORMS',    value: platforms),
-        booleanParam(name: 'RUN_TESTS', value: enableTesting),
+    // Only the values that vary per trigger run are sent as overrides.  All other
+    // parameters retain their baked-in launch job defaults, preserving declared
+    // order and grouping.
+    Map overrides = [
+        GROUP_UID   : groupId,
+        RELEASE_TYPE: releaseType,
+        PLATFORMS   : platforms,
     ]
+    // RUN_TESTS / ENABLE_TCK are only overridden when suppressed: params passed
+    // explicitly are listed first by Jenkins, outside their "Stage Selections"
+    // group.  Otherwise the baked-in default is kept.
+    if (suppressTests) {
+        overrides['RUN_TESTS'] = false
+    }
     if (suppressTck) {
-        jobParams << booleanParam(name: 'ENABLE_TCK', value: false)
+        overrides['ENABLE_TCK'] = false
     }
     if (triggerResult.scmRef) {
-        jobParams << string(name: 'SCM_REF', value: triggerResult.scmRef as String)
+        overrides['SCM_REF'] = triggerResult.scmRef as String
     }
     if (triggerResult.publishName) {
-        jobParams << string(name: 'OVERRIDE_PUBLISH_NAME', value: triggerResult.publishName as String)
+        overrides['OVERRIDE_PUBLISH_NAME'] = triggerResult.publishName as String
     }
 
-    // Forward any static trigger parameters configured at the trigger or version level.
+    // Add any static trigger parameters configured at the trigger or version level.
     Map versionLevelParams = parseTriggerParams(versionConfig.triggerParams)
-    Map customParams = [:] + (triggerLevelParams ?: [:]) + versionLevelParams
-    customParams.each { String name, Object val ->
+    overrides += (triggerLevelParams ?: [:]) + versionLevelParams
+
+    List jobParams = []
+    overrides.each { String name, Object val ->
         if (val instanceof Boolean) {
             jobParams << booleanParam(name: name, value: val as boolean)
         } else {
@@ -501,8 +507,8 @@ void triggerLaunchJob(String launchJobBase, String jdkVersion, Map deploymentDef
         }
     }
 
-    String extraLog = customParams ? " | TRIGGER_PARAMS=${customParams}" : ''
-    echo "Triggering ${jobPath} | GROUP_UID=${groupId} | SCM_REF=${triggerResult.scmRef ?: '(HEAD)'} | RELEASE_TYPE=${releaseType} | PLATFORMS=${platforms} | RUN_TESTS=${enableTesting} | TCK_SUPPRESSED=${suppressTck}${extraLog}"
+    String overridesLog = overrides.collect { String name, Object val -> "${name}=${val}" }.join(', ')
+    echo "Triggering ${jobPath} with its default launch parameters, overridden by: [${overridesLog}]"
     build(job: jobPath, parameters: jobParams, wait: false, propagate: false)
     echo "✓ Triggered ${jobPath}"
 }
