@@ -85,6 +85,10 @@ limitations under the License.
  *   BUILD_CONTAINER_WORKSPACE — workspace path inside the container
  */
 
+// Default `--ulimit nofile` (soft and hard) requested for build containers.
+// Capped to the host user's hard limit at runtime — see runInDockerContainer().
+@groovy.transform.Field final long DEFAULT_NOFILE_LIMIT = 1048576L
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Runtime detection
 // ─────────────────────────────────────────────────────────────────────────────
@@ -156,6 +160,14 @@ void runInDockerContainer(String image, String extraArgs, Closure setup, Closure
     String hostGid     = sh(script: 'id -g', returnStdout: true).trim()
     String hostUidGid  = "${hostUid}:${hostGid}"
     String containerId = ''
+    // Cap nofile at the host user's hard limit: rootless runtimes (including
+    // podman emulating docker on RHEL s390x nodes) cannot raise rlimits above
+    // it and fail with "error setting rlimit type 7: operation not permitted".
+    String hostNofileHard = sh(script: 'ulimit -Hn', returnStdout: true).trim()
+    long nofileLimit = DEFAULT_NOFILE_LIMIT
+    if (hostNofileHard.isLong() && hostNofileHard.toLong() < DEFAULT_NOFILE_LIMIT) {
+        nofileLimit = hostNofileHard.toLong()
+    }
     if (setup) { setup() }
     ws = env.WORKSPACE
     try {
@@ -171,7 +183,7 @@ void runInDockerContainer(String image, String extraArgs, Closure setup, Closure
             script: """docker run -d --rm \\
                          --init \\
                          -u '${hostUidGid}' \\
-                         --ulimit nofile=1048576:1048576 \\
+                         --ulimit nofile=${nofileLimit}:${nofileLimit} \\
                          --pids-limit -1 \\
                          ${extraArgs} \\
                          -v '${hostHome}:${hostHome}:rw' \\
