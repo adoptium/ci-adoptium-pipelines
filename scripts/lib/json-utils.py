@@ -38,6 +38,10 @@ Output:
     On JSON parse errors, prints an error message to stderr and exits 2.
 """
 
+# Kept compatible with old interpreters (Python 2.7 / 3.4 and earlier) found on
+# some build agents: no f-strings, no json.JSONDecodeError.
+from __future__ import print_function
+
 import json
 import sys
 
@@ -64,8 +68,9 @@ def cmd_get(path, source):
         else:
             with open(source) as fh:
                 data = json.load(fh)
-    except (OSError, json.JSONDecodeError) as exc:
-        print(f"json-utils: {exc}", file=sys.stderr)
+    except (OSError, IOError, ValueError) as exc:
+        # ValueError covers json.JSONDecodeError (3.5+) and py2/3.4 parse errors
+        print("json-utils: {0}".format(exc), file=sys.stderr)
         sys.exit(2)
 
     value = _traverse(data, path)
@@ -96,7 +101,7 @@ def main():
     if command == "get":
         cmd_get(path, source)
     else:
-        print(f"json-utils: unknown command '{command}'", file=sys.stderr)
+        print("json-utils: unknown command '{0}'".format(command), file=sys.stderr)
         sys.exit(2)
 
 
