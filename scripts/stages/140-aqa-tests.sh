@@ -227,8 +227,14 @@ extract_testimage() {
 	# The tarball expands to a single top-level directory (e.g. jdk-21+35-test-image).
 	# Rename it to openjdk-test-image to match the path Jenkins uses, so that any
 	# relative references inside TKG that assume that name continue to work.
-	local top_dir
-	top_dir=$(find "${extract_dir}" -maxdepth 1 -mindepth 1 -type d | head -n 1)
+	# (avoid find -maxdepth/-mindepth: not supported by AIX find)
+	local top_dir="" entry
+	for entry in "${extract_dir}"/*; do
+		if [[ -d "${entry}" ]]; then
+			top_dir="${entry}"
+			break
+		fi
+	done
 
 	if [[ -z "${top_dir}" ]]; then
 		log_warn "Testimage archive extracted but no top-level directory found under ${extract_dir}"
@@ -294,8 +300,14 @@ extract_jdk() {
 		exit 1
 	fi
 
-	local top_dir
-	top_dir=$(find "${extract_dir}" -maxdepth 1 -mindepth 1 -type d | head -n 1)
+	# (avoid find -maxdepth/-mindepth: not supported by AIX find)
+	local top_dir="" entry
+	for entry in "${extract_dir}"/*; do
+		if [[ -d "${entry}" ]]; then
+			top_dir="${entry}"
+			break
+		fi
+	done
 
 	if [[ -z "${top_dir}" ]]; then
 		log_error "Could not find extracted JDK directory under ${extract_dir}"
