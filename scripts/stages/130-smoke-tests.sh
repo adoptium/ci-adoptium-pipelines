@@ -161,8 +161,14 @@ extract_jdk() {
 	fi
 
 	# Find the JDK directory (usually has a version in the name)
-	local jdk_dir
-	jdk_dir=$(find "${extract_dir}" -maxdepth 1 -type d ! -path "${extract_dir}" | head -n 1)
+	# (avoid find -maxdepth/-mindepth: not supported by AIX find)
+	local jdk_dir="" entry
+	for entry in "${extract_dir}"/*; do
+		if [[ -d "${entry}" ]]; then
+			jdk_dir="${entry}"
+			break
+		fi
+	done
 
 	if [[ -z "${jdk_dir}" ]]; then
 		log_error "Failed to find extracted JDK directory"

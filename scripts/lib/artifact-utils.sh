@@ -172,6 +172,24 @@ list_artifacts() {
 	done
 }
 
+# Print the SHA-256 hash of a file using whichever tool the OS provides:
+# sha256sum (Linux/BusyBox), shasum (macOS/Perl), csum (AIX), openssl (fallback).
+compute_sha256() {
+	local file=$1
+	if command -v sha256sum >/dev/null 2>&1; then
+		sha256sum "${file}" | cut -d' ' -f1
+	elif command -v shasum >/dev/null 2>&1; then
+		shasum -a 256 "${file}" | cut -d' ' -f1
+	elif command -v csum >/dev/null 2>&1; then
+		csum -h SHA256 "${file}" | cut -d' ' -f1
+	elif command -v openssl >/dev/null 2>&1; then
+		openssl dgst -sha256 "${file}" | awk '{print $NF}'
+	else
+		log_error "No SHA-256 tool found (sha256sum, shasum, csum or openssl)"
+		return 1
+	fi
+}
+
 # Create checksum file for artifacts
 create_checksums() {
 	local artifact_dir=$1
@@ -181,7 +199,16 @@ create_checksums() {
 
 	pushd "${artifact_dir}" >/dev/null || return 1
 
-	find . -type f ! -name "checksums.txt" -exec sha256sum {} \; >"${checksum_file}"
+	# Same "<hash>  <path>" format as 'sha256sum', but portable across OSes.
+	local file hash
+	: >"${checksum_file}"
+	while IFS= read -r file; do
+		hash=$(compute_sha256 "${file}") || {
+			popd >/dev/null || true
+			return 1
+		}
+		printf '%s  %s\n' "${hash}" "${file}" >>"${checksum_file}"
+	done < <(find . -type f ! -name "checksums.txt")
 
 	popd >/dev/null || return
 
@@ -203,13 +230,28 @@ verify_checksums() {
 
 	pushd "${artifact_dir}" >/dev/null || return 1
 
-	if sha256sum -c "${checksum_file}"; then
+	# Parse "<hash>  <path>" lines ourselves rather than relying on 'sha256sum -c'.
+	local line expected file actual failed=0
+	while IFS= read -r line; do
+		[[ -z "${line}" ]] && continue
+		expected="${line%% *}"
+		file="${line#*  }"
+		actual=$(compute_sha256 "${file}") || actual=""
+		if [[ "${actual}" == "${expected}" ]]; then
+			log_info "${file}: OK"
+		else
+			log_error "${file}: FAILED"
+			failed=1
+		fi
+	done <"${checksum_file}"
+
+	popd >/dev/null || return
+
+	if [[ "${failed}" -eq 0 ]]; then
 		log_info "All checksums verified successfully"
-		popd >/dev/null || return
 		return 0
 	else
 		log_error "Checksum verification failed"
-		popd >/dev/null || return
 		return 1
 	fi
 }
